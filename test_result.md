@@ -348,6 +348,93 @@ backend_v4:
     status_history:
         -working: "NA"
         -agent: "main"
+
+# ─── ITERATION 4 — FRONTEND WIRING ────────────────────────────────────────
+frontend_v4:
+  - task: "Folder picker bottom-sheet component (reusable)"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/src/components/FolderPicker.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Bottom-sheet modal lists user folders with icons + counts. Suggests preset folder based on document_type. Allows inline 'Create new folder'. Used by vault-upload, scanner save modal."
+
+  - task: "Vault-upload requires folder selection + suggests preset"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/vault-upload.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "After AI analysis, user must pick a folder before saving. Pre-suggests folder matching detected doc_type (e.g. lease_agreement → Lease/Tenancy)."
+
+  - task: "Scanner save-to-vault modal includes folder selector"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/scanner.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Save-to-Vault modal now requires both name AND folder. Pre-suggests preset based on detected document type."
+
+  - task: "Interview screen — state warning banner + sends attached_vault_doc_ids"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/interview/[category].tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            • Warning banner shown when user.country='US' AND personal_info.state is empty AND
+              category is jurisdiction-sensitive (landlord, custody, insurance, work, banned).
+              Tap → /account.
+            • Sends attached_vault_doc_ids[] to /api/letters/generate, so backend can auto-save
+              the generated letter into the matching folder.
+            • If letter is auto-saved, an Alert announces "Saved to X folder" before navigation.
+
+  - task: "Vault tab — folder filter chip strip"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/(tabs)/vault.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Horizontal chip strip below header: All · [each preset folder] · Unfiled. Tapping refilters the document list via ?folder_id query. Shows document_count badge per chip."
+
+  - task: "/api/auth/me now returns personal_info"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: "UserResponse extended with optional personal_info dict so the frontend interview screen can detect missing state and show banner without an extra request."
+
+agent_communication_v4_frontend:
+    -agent: "main"
+    -message: |
+        Phase 4 frontend complete. Whole app boots clean. Awaiting user permission
+        for E2E UI test — backend already 35/35 green.
+
         -comment: |
             Letter generation now detects:
             - User is in the United States (country matches "united states"/"usa"/etc)

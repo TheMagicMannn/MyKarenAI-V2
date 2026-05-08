@@ -41,17 +41,33 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   // ── Auth ──────────────────────────────────────────────────────────────────
-  generateLetter: (category: string, formData: Record<string, string>) =>
+  generateLetter: (
+    category: string,
+    formData: Record<string, string>,
+    attached_vault_doc_ids: string[] = []
+  ) =>
     request<{
       id: string; category: string; title: string;
       letter_text: string; created_at: string; form_data: Record<string, string>;
-    }>('/api/letters/generate', { method: 'POST', body: JSON.stringify({ category, form_data: formData }) }),
+      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
+    }>('/api/letters/generate', {
+      method: 'POST',
+      body: JSON.stringify({ category, form_data: formData, attached_vault_doc_ids }),
+    }),
 
   getHistory: () =>
-    request<Array<{ id: string; category: string; title: string; letter_text: string; created_at: string; form_data: Record<string, string>; }>>('/api/letters/history'),
+    request<Array<{
+      id: string; category: string; title: string; letter_text: string; created_at: string;
+      form_data: Record<string, string>;
+      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
+    }>>('/api/letters/history'),
 
   getLetter: (id: string) =>
-    request<{ id: string; category: string; title: string; letter_text: string; created_at: string; form_data: Record<string, string>; }>(`/api/letters/${id}`),
+    request<{
+      id: string; category: string; title: string; letter_text: string; created_at: string;
+      form_data: Record<string, string>;
+      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
+    }>(`/api/letters/${id}`),
 
   custodyChat: (message: string, sessionId?: string) =>
     request<{ reply: string; session_id: string }>('/api/custody/chat', {
@@ -88,25 +104,31 @@ export const api = {
     name: string; document_type: string; original_filename: string; file_type: string;
     summary: string; extracted_text: string; key_clauses: string[];
     parties: string[]; important_dates: string[]; financial_figures: string[];
+    folder_id?: string | null;
   }) =>
     request<{
       id: string; name: string; document_type: string; original_filename: string;
       file_type: string; summary: string; extracted_text: string; key_clauses: string[];
-      parties: string[]; important_dates: string[]; financial_figures: string[]; created_at: string;
+      parties: string[]; important_dates: string[]; financial_figures: string[];
+      created_at: string; folder_id?: string | null; letter_id?: string | null;
     }>('/api/vault/save', { method: 'POST', body: JSON.stringify(data) }),
 
-  getVaultDocuments: () =>
-    request<Array<{
+  getVaultDocuments: (folderId?: string) => {
+    const qs = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : '';
+    return request<Array<{
       id: string; name: string; document_type: string; original_filename: string;
       file_type: string; summary: string; extracted_text: string; key_clauses: string[];
-      parties: string[]; important_dates: string[]; financial_figures: string[]; created_at: string;
-    }>>('/api/vault/documents'),
+      parties: string[]; important_dates: string[]; financial_figures: string[];
+      created_at: string; folder_id?: string | null; letter_id?: string | null;
+    }>>(`/api/vault/documents${qs}`);
+  },
 
   getVaultDocument: (id: string) =>
     request<{
       id: string; name: string; document_type: string; original_filename: string;
       file_type: string; summary: string; extracted_text: string; key_clauses: string[];
-      parties: string[]; important_dates: string[]; financial_figures: string[]; created_at: string;
+      parties: string[]; important_dates: string[]; financial_figures: string[];
+      created_at: string; folder_id?: string | null; letter_id?: string | null;
     }>(`/api/vault/documents/${id}`),
 
   deleteVaultDocument: (id: string) =>
@@ -116,6 +138,34 @@ export const api = {
     request<{ success: boolean }>(`/api/vault/documents/${id}`, {
       method: 'PATCH', body: JSON.stringify({ name }),
     }),
+
+  moveVaultDocument: (id: string, folder_id: string | null) =>
+    request<{ success: boolean }>(`/api/vault/documents/${id}/move`, {
+      method: 'PATCH', body: JSON.stringify({ folder_id }),
+    }),
+
+  // ── Folders ───────────────────────────────────────────────────────────────
+  getFolders: () =>
+    request<Array<{
+      id: string; name: string; icon: string; color: string;
+      is_preset: boolean; preset_key?: string | null;
+      document_count: number; created_at: string;
+    }>>('/api/vault/folders'),
+
+  createFolder: (name: string, icon = 'folder', color = '#5AC8FA') =>
+    request<{
+      id: string; name: string; icon: string; color: string;
+      is_preset: boolean; preset_key?: string | null;
+      document_count: number; created_at: string;
+    }>('/api/vault/folders', { method: 'POST', body: JSON.stringify({ name, icon, color }) }),
+
+  updateFolder: (id: string, data: { name?: string; icon?: string; color?: string }) =>
+    request<{ success: boolean }>(`/api/vault/folders/${id}`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
+
+  deleteFolder: (id: string) =>
+    request<{ success: boolean }>(`/api/vault/folders/${id}`, { method: 'DELETE' }),
 
   // ── Profile ───────────────────────────────────────────────────────────────
   getProfile: () =>

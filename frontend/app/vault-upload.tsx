@@ -12,6 +12,7 @@ import * as FileSystem from 'expo-file-system';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../src/api/client';
 import { useScannerStore } from '../src/store/scannerStore';
+import FolderPicker, { Folder } from '../src/components/FolderPicker';
 import { COLORS } from '../src/constants';
 
 type Stage = 'pick' | 'preview' | 'processing' | 'results';
@@ -42,6 +43,19 @@ export default function VaultUploadScreen() {
   const [docName, setDocName] = useState('');
   const [selectedDocType, setSelectedDocType] = useState('other');
   const [error, setError] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<Folder | null>(null);
+  const [folderPickerVisible, setFolderPickerVisible] = useState(false);
+
+  // Suggest preset folder based on detected document_type
+  const presetSuggestion = React.useMemo(() => {
+    const dt = analysisResult?.document_type || selectedDocType;
+    const map: Record<string, string> = {
+      lease_agreement: 'lease', custody_order: 'custody',
+      insurance_policy: 'insurance', employment_contract: 'employment',
+      receipt: 'receipts', legal_notice: 'legal', other: 'other',
+    };
+    return map[dt] || null;
+  }, [analysisResult?.document_type, selectedDocType]);
 
   const saveMutation = useMutation({
     mutationFn: (data: any) => api.vaultSave(data),
@@ -137,6 +151,11 @@ export default function VaultUploadScreen() {
       Alert.alert('Name Required', 'Please give this document a name.');
       return;
     }
+    if (!selectedFolder) {
+      Alert.alert('Folder Required', 'Please pick a folder first — every document must live in one.');
+      setFolderPickerVisible(true);
+      return;
+    }
     saveMutation.mutate({
       name: docName.trim(),
       document_type: analysisResult?.document_type || selectedDocType,
@@ -148,6 +167,7 @@ export default function VaultUploadScreen() {
       parties: analysisResult?.parties || [],
       important_dates: analysisResult?.important_dates || [],
       financial_figures: analysisResult?.financial_figures || [],
+      folder_id: selectedFolder.id,
     });
   }
 
@@ -340,6 +360,40 @@ export default function VaultUploadScreen() {
           />
         </View>
 
+        <View style={styles.nameCard}>
+          <Text style={styles.nameLabel}>FOLDER</Text>
+          <TouchableOpacity
+            testID="pick-folder-button"
+            style={styles.folderSelector}
+            onPress={() => setFolderPickerVisible(true)}
+            activeOpacity={0.85}
+          >
+            {selectedFolder ? (
+              <>
+                <View style={[styles.folderSelIcon, { backgroundColor: selectedFolder.color + '22' }]}>
+                  <Ionicons name={selectedFolder.icon as any} size={18} color={selectedFolder.color} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.folderSelName}>{selectedFolder.name}</Text>
+                  <Text style={styles.folderSelMeta}>Tap to change</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={COLORS.textTertiary} />
+              </>
+            ) : (
+              <>
+                <View style={[styles.folderSelIcon, { backgroundColor: 'rgba(123,47,247,0.15)' }]}>
+                  <Ionicons name="folder-open-outline" size={18} color={COLORS.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.folderSelName, { color: COLORS.primary }]}>Choose a folder *</Text>
+                  <Text style={styles.folderSelMeta}>Required — every document needs a home</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={COLORS.primary} />
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+
         <TouchableOpacity
           testID="save-to-vault-button"
           style={[styles.primaryBtn, saveMutation.isPending && styles.btnDisabled]}
@@ -362,6 +416,14 @@ export default function VaultUploadScreen() {
           <Text style={styles.secondaryBtnText}>Scan Another Document</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      <FolderPicker
+        visible={folderPickerVisible}
+        onClose={() => setFolderPickerVisible(false)}
+        onPick={(folder) => { setSelectedFolder(folder); setFolderPickerVisible(false); }}
+        initialFolderId={selectedFolder?.id}
+        suggestPresetKey={presetSuggestion}
+      />
     </SafeAreaView>
   );
 }
@@ -423,6 +485,12 @@ const styles = StyleSheet.create({
   nameCard: { backgroundColor: COLORS.bgSecondary, borderRadius: 12, padding: 14, marginBottom: 20, borderWidth: 1, borderColor: COLORS.border },
   nameLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textTertiary, letterSpacing: 0.5, marginBottom: 8 },
   nameInput: { color: '#FFFFFF', fontSize: 15, borderBottomWidth: 1, borderBottomColor: COLORS.border, paddingBottom: 6 },
+  folderSelector: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6,
+  },
+  folderSelIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  folderSelName: { fontSize: 14, fontWeight: '700', color: '#FFFFFF' },
+  folderSelMeta: { fontSize: 11, color: COLORS.textSecondary, marginTop: 1 },
   primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: COLORS.primary, borderRadius: 14, paddingVertical: 16, width: '100%', marginBottom: 10 },
   btnDisabled: { opacity: 0.6 },
   primaryBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },

@@ -198,8 +198,21 @@ export default function InterviewScreen() {
 
     setLoading(true);
     try {
-      const result = await api.generateLetter(category || 'other', formData);
+      // Send only vault doc ids — backend uses them to auto-save the letter into the matching folder.
+      const vaultIds = attachments
+        .filter((a) => a.source === 'vault')
+        .map((a) => a.id);
+      const result = await api.generateLetter(category || 'other', formData, vaultIds);
       await refreshUser();
+      if (result.saved_to_folder_name) {
+        // Brief toast-like alert so user knows
+        Alert.alert(
+          'Saved ✓',
+          `Letter saved to your "${result.saved_to_folder_name}" folder for future reference.`,
+          [{ text: 'View Letter', onPress: () => router.replace(`/letter/${result.id}`) }]
+        );
+        return;
+      }
       router.replace(`/letter/${result.id}`);
     } catch (e: any) {
       if (e.status === 402) {
@@ -214,6 +227,14 @@ export default function InterviewScreen() {
 
   const vaultAttachedCount = useMemo(() => attachments.filter((a) => a.source === 'vault').length, [attachments]);
   const scanAttached = useMemo(() => attachments.some((a) => a.source === 'scan'), [attachments]);
+
+  // State-aware warning: only show for US users without state, on jurisdiction-sensitive categories
+  const stateAwareCategories = ['landlord', 'custody', 'insurance', 'work', 'banned'];
+  const personalInfo = (user as any)?.personal_info || {};
+  const userCountry = (personalInfo.country || '').toLowerCase().trim();
+  const isUS = ['united states', 'usa', 'us', 'u.s.', 'u.s.a.', 'america'].includes(userCountry);
+  const userState = (personalInfo.state || '').trim();
+  const showStateWarning = isUS && !userState && stateAwareCategories.includes(category || '');
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -232,6 +253,27 @@ export default function InterviewScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Text style={styles.title}>Tell us what happened</Text>
           <Text style={styles.subtitle}>Fill in as much detail as possible for the strongest letter.</Text>
+
+          {showStateWarning && (
+            <TouchableOpacity
+              testID="state-warning-banner"
+              style={styles.warningBanner}
+              onPress={() => router.push('/account')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.warningIcon}>
+                <Ionicons name="warning" size={18} color="#FF9F0A" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.warningTitle}>Add your state for stronger letters</Text>
+                <Text style={styles.warningText}>
+                  Without your state, MyKaren cannot validate or reference specific state statutes,
+                  laws, or active case law. Tap to add it now.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#FF9F0A" />
+            </TouchableOpacity>
+          )}
 
           {/* Attach Documents Section */}
           <View style={styles.attachSection}>
@@ -470,6 +512,20 @@ const styles = StyleSheet.create({
   scroll: { padding: 20, paddingBottom: 40 },
   title: { fontSize: 24, fontWeight: '700', color: '#FFFFFF', marginBottom: 6 },
   subtitle: { fontSize: 14, color: COLORS.textSecondary, lineHeight: 20, marginBottom: 16 },
+
+  warningBanner: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10,
+    backgroundColor: 'rgba(255,159,10,0.10)',
+    borderWidth: 1, borderColor: 'rgba(255,159,10,0.4)',
+    borderRadius: 12, padding: 12, marginBottom: 14,
+  },
+  warningIcon: {
+    width: 32, height: 32, borderRadius: 9,
+    backgroundColor: 'rgba(255,159,10,0.18)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  warningTitle: { fontSize: 13, fontWeight: '700', color: '#FF9F0A', marginBottom: 2 },
+  warningText: { fontSize: 12, color: COLORS.textSecondary, lineHeight: 17 },
 
   attachSection: { marginBottom: 14 },
   attachLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textTertiary, letterSpacing: 1, marginBottom: 8 },

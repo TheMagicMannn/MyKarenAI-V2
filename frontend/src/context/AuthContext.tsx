@@ -34,6 +34,16 @@ export interface User {
   full_name: string;
   subscription_tier: 'free' | 'consumer' | 'family';
   letter_credits: number;
+  personal_info?: {
+    full_name?: string;
+    phone?: string;
+    address_line_1?: string;
+    address_line_2?: string;
+    city?: string;
+    state?: string;
+    postcode?: string;
+    country?: string;
+  };
 }
 
 interface AuthContextType {

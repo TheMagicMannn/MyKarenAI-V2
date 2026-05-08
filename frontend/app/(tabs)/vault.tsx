@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, SafeAreaView,
-  ActivityIndicator, RefreshControl, Alert, Modal, TextInput,
+  ActivityIndicator, RefreshControl, Alert, Modal, TextInput, ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -54,10 +54,17 @@ export default function VaultScreen() {
   const [renameDoc, setRenameDoc] = useState<VaultDoc | null>(null);
   const [renameText, setRenameText] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null); // null = All
+
+  const { data: folders } = useQuery({
+    queryKey: ['folders'],
+    queryFn: api.getFolders,
+    retry: 1,
+  });
 
   const { data: docs, isLoading, error, refetch, isRefetching } = useQuery({
-    queryKey: ['vault'],
-    queryFn: api.getVaultDocuments,
+    queryKey: ['vault', activeFolderId || 'all'],
+    queryFn: () => api.getVaultDocuments(activeFolderId || undefined),
     retry: 1,
   });
 
@@ -208,6 +215,59 @@ export default function VaultScreen() {
         </TouchableOpacity>
       </View>
 
+      {!!folders?.length && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.folderChipsRow}
+          style={styles.folderChipsContainer}
+        >
+          <TouchableOpacity
+            testID="folder-chip-all"
+            onPress={() => setActiveFolderId(null)}
+            style={[styles.chip, !activeFolderId && styles.chipActive]}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="albums" size={14} color={!activeFolderId ? '#FFFFFF' : COLORS.textSecondary} />
+            <Text style={[styles.chipText, !activeFolderId && styles.chipTextActive]}>All</Text>
+          </TouchableOpacity>
+          {folders.map((f) => {
+            const active = activeFolderId === f.id;
+            return (
+              <TouchableOpacity
+                testID={`folder-chip-${f.id}`}
+                key={f.id}
+                onPress={() => setActiveFolderId(f.id)}
+                style={[
+                  styles.chip,
+                  active && { backgroundColor: f.color, borderColor: f.color },
+                ]}
+                activeOpacity={0.85}
+              >
+                <Ionicons name={f.icon as any} size={14} color={active ? '#FFFFFF' : f.color} />
+                <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
+                  {f.name}
+                </Text>
+                {f.document_count > 0 && (
+                  <View style={[styles.chipCount, active && { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
+                    <Text style={[styles.chipCountText, active && { color: '#FFFFFF' }]}>{f.document_count}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
+          <TouchableOpacity
+            testID="folder-chip-unfiled"
+            onPress={() => setActiveFolderId('unfiled')}
+            style={[styles.chip, activeFolderId === 'unfiled' && styles.chipActive]}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="ellipsis-horizontal-circle-outline" size={14} color={activeFolderId === 'unfiled' ? '#FFFFFF' : COLORS.textSecondary} />
+            <Text style={[styles.chipText, activeFolderId === 'unfiled' && styles.chipTextActive]}>Unfiled</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      )}
+
       {isLoading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={COLORS.primary} />
@@ -225,9 +285,13 @@ export default function VaultScreen() {
           <View style={styles.emptyIcon}>
             <Ionicons name="folder-open-outline" size={56} color={COLORS.textTertiary} />
           </View>
-          <Text style={styles.emptyTitle}>Vault is Empty</Text>
+          <Text style={styles.emptyTitle}>
+            {activeFolderId ? 'No documents in this folder' : 'Vault is Empty'}
+          </Text>
           <Text style={styles.emptyText}>
-            Save lease agreements, custody orders, insurance policies and other documents to reuse them in any complaint letter.
+            {activeFolderId
+              ? 'Upload a document and pick this folder, or pick "All" above to see everything.'
+              : 'Save lease agreements, custody orders, insurance policies and other documents to reuse them in any complaint letter.'}
           </Text>
           <TouchableOpacity
             testID="add-first-vault-doc-button"
@@ -236,15 +300,19 @@ export default function VaultScreen() {
             activeOpacity={0.85}
           >
             <Ionicons name="cloud-upload-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.emptyAddText}>Add Your First Document</Text>
+            <Text style={styles.emptyAddText}>
+              {activeFolderId ? 'Add Document' : 'Add Your First Document'}
+            </Text>
           </TouchableOpacity>
-          <View style={styles.supportedTypes}>
-            {['PDF', 'DOCX', 'XLSX', 'Photo/Scan'].map((t) => (
-              <View key={t} style={styles.typePillSmall}>
-                <Text style={styles.typePillSmallText}>{t}</Text>
-              </View>
-            ))}
-          </View>
+          {!activeFolderId && (
+            <View style={styles.supportedTypes}>
+              {['PDF', 'DOCX', 'XLSX', 'Photo/Scan'].map((t) => (
+                <View key={t} style={styles.typePillSmall}>
+                  <Text style={styles.typePillSmallText}>{t}</Text>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       ) : (
         <FlatList
@@ -314,6 +382,26 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     alignItems: 'center', justifyContent: 'center',
   },
+  folderChipsContainer: {
+    borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    flexGrow: 0,
+  },
+  folderChipsRow: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
+  chip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: COLORS.bgSecondary, borderRadius: 20,
+    borderWidth: 1, borderColor: COLORS.border,
+    paddingHorizontal: 12, paddingVertical: 7,
+    maxWidth: 180,
+  },
+  chipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipText: { fontSize: 12, color: COLORS.textSecondary, fontWeight: '600' },
+  chipTextActive: { color: '#FFFFFF' },
+  chipCount: {
+    backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 8,
+    paddingHorizontal: 6, paddingVertical: 1, marginLeft: 4,
+  },
+  chipCountText: { fontSize: 10, fontWeight: '700', color: COLORS.textSecondary },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
   emptyIcon: {
     width: 96, height: 96, borderRadius: 24,

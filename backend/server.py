@@ -132,6 +132,7 @@ class UserResponse(BaseModel):
     full_name: Optional[str]
     subscription_tier: str
     letter_credits: int
+    personal_info: Optional[Dict[str, Any]] = None
 
 
 class LetterGenerateRequest(BaseModel):
@@ -455,6 +456,7 @@ async def get_me(current_user=Depends(get_current_user)):
         full_name=current_user.get("full_name", ""),
         subscription_tier=current_user.get("subscription_tier", "free"),
         letter_credits=current_user.get("letter_credits", 0),
+        personal_info=current_user.get("personal_info") or {},
     )
 
 

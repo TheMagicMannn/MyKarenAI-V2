@@ -11,6 +11,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { useQueryClient } from '@tanstack/react-query';
 import { useScannerStore } from '../src/store/scannerStore';
 import { api } from '../src/api/client';
+import FolderPicker, { Folder } from '../src/components/FolderPicker';
 import { COLORS, CATEGORY_LABELS } from '../src/constants';
 
 type Stage = 'pick' | 'preview' | 'processing' | 'results';
@@ -48,6 +49,18 @@ export default function ScannerScreen() {
   const [saveModalVisible, setSaveModalVisible] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [savingToVault, setSavingToVault] = useState(false);
+  const [selectedFolder, setSelectedFolder] = useState<Folder | null>(null);
+  const [folderPickerVisible, setFolderPickerVisible] = useState(false);
+
+  const presetSuggestion = React.useMemo(() => {
+    if (!result?.document_type) return null;
+    const map: Record<string, string> = {
+      lease_agreement: 'lease', custody_order: 'custody',
+      insurance_policy: 'insurance', employment_contract: 'employment',
+      receipt: 'receipts', legal_notice: 'legal', other: 'other',
+    };
+    return map[result.document_type] || null;
+  }, [result?.document_type]);
 
   async function requestPermissions(source: 'camera' | 'gallery') {
     if (source === 'camera') {
@@ -148,6 +161,11 @@ export default function ScannerScreen() {
       Alert.alert('Name Required', 'Please give this document a name.');
       return;
     }
+    if (!selectedFolder) {
+      Alert.alert('Folder Required', 'Please choose a folder for this document.');
+      setFolderPickerVisible(true);
+      return;
+    }
     setSavingToVault(true);
     try {
       await api.vaultSave({
@@ -161,12 +179,14 @@ export default function ScannerScreen() {
         parties: result.parties || [],
         important_dates: result.important_dates || [],
         financial_figures: result.financial_figures || [],
+        folder_id: selectedFolder.id,
       });
       qc.invalidateQueries({ queryKey: ['vault'] });
+      qc.invalidateQueries({ queryKey: ['folders'] });
       setSaveModalVisible(false);
       Alert.alert(
         'Saved to Vault ✓',
-        `"${saveName.trim()}" has been added to your Document Vault. You can reuse it in any future letter.`,
+        `"${saveName.trim()}" has been added to your "${selectedFolder.name}" folder. You can reuse it in any future letter.`,
         [
           { text: 'Use in Letter Now', onPress: useDocument },
           { text: 'Done', style: 'cancel', onPress: () => router.back() },
@@ -455,6 +475,34 @@ export default function ScannerScreen() {
               placeholderTextColor={COLORS.textTertiary}
               autoCorrect={false}
             />
+
+            <TouchableOpacity
+              testID="scanner-pick-folder-button"
+              style={styles.folderRow}
+              onPress={() => setFolderPickerVisible(true)}
+              activeOpacity={0.85}
+            >
+              <View style={[
+                styles.folderRowIcon,
+                { backgroundColor: (selectedFolder?.color || COLORS.primary) + '22' }
+              ]}>
+                <Ionicons
+                  name={(selectedFolder?.icon as any) || 'folder-open-outline'}
+                  size={18}
+                  color={selectedFolder?.color || COLORS.primary}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.folderRowName}>
+                  {selectedFolder ? selectedFolder.name : 'Choose folder *'}
+                </Text>
+                <Text style={styles.folderRowSub}>
+                  {selectedFolder ? 'Tap to change' : 'Required — every doc lives in a folder'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.textTertiary} />
+            </TouchableOpacity>
+
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={styles.modalCancel}
@@ -478,6 +526,14 @@ export default function ScannerScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      <FolderPicker
+        visible={folderPickerVisible}
+        onClose={() => setFolderPickerVisible(false)}
+        onPick={(folder) => { setSelectedFolder(folder); setFolderPickerVisible(false); }}
+        initialFolderId={selectedFolder?.id}
+        suggestPresetKey={presetSuggestion}
+      />
     </SafeAreaView>
   );
 }
@@ -628,8 +684,17 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: COLORS.bg, borderRadius: 12,
     borderWidth: 1, borderColor: COLORS.border,
-    paddingHorizontal: 14, paddingVertical: 13, color: '#FFFFFF', fontSize: 15, marginBottom: 16,
+    paddingHorizontal: 14, paddingVertical: 13, color: '#FFFFFF', fontSize: 15, marginBottom: 12,
   },
+  folderRow: {
+    width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: COLORS.bg, borderRadius: 12,
+    borderWidth: 1, borderColor: COLORS.border,
+    paddingHorizontal: 12, paddingVertical: 10, marginBottom: 16,
+  },
+  folderRowIcon: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  folderRowName: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  folderRowSub: { color: COLORS.textSecondary, fontSize: 11, marginTop: 1 },
   modalActions: { flexDirection: 'row', gap: 10, width: '100%' },
   modalCancel: { flex: 1, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
   modalCancelText: { color: COLORS.textSecondary, fontWeight: '600', fontSize: 14 },
