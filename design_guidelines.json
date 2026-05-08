@@ -1,0 +1,222 @@
+{
+  "project_name": "MyKaren",
+  "theme": "Dark",
+  "archetype": "Archetype 4 (Swiss & High-Contrast) adapted for Dark Mode",
+  "vibe": "Empowering, Trustworthy, High-End Tech, Smart Friend",
+  "colors": {
+    "background": {
+      "primary": "#1A1A2E",
+      "secondary": "#232336",
+      "tertiary": "#2D2D44"
+    },
+    "brand": {
+      "primary": "#7B2FF7",
+      "primary_active": "#914EFF",
+      "on_primary": "#FFFFFF"
+    },
+    "text": {
+      "primary": "#FFFFFF",
+      "secondary": "#A0A0B0",
+      "tertiary": "#6C6C80"
+    },
+    "border": {
+      "default": "rgba(255, 255, 255, 0.1)",
+      "focus": "#7B2FF7"
+    },
+    "categories": {
+      "flight_issues": "#FF453A",
+      "landlord_repairs": "#0A84FF",
+      "faulty_product": "#FF9F0A",
+      "custody_copilot": "#BF5AF2",
+      "work_issue": "#9898A0",
+      "insurance_denial": "#32D74B",
+      "banned_service": "#FFD60A",
+      "other_dispute": "#5AC8FA"
+    }
+  },
+  "typography": {
+    "font_family": "System",
+    "hierarchy": {
+      "h1": {
+        "size": 34,
+        "weight": "800",
+        "letter_spacing": 0.5
+      },
+      "h2": {
+        "size": 28,
+        "weight": "700",
+        "letter_spacing": 0.35,
+        "usage": "Main Titles (e.g., Screen Headers, Card Titles if large)"
+      },
+      "h3": {
+        "size": 22,
+        "weight": "600",
+        "letter_spacing": 0.2
+      },
+      "body_lg": {
+        "size": 18,
+        "weight": "400",
+        "line_height": 26
+      },
+      "body": {
+        "size": 16,
+        "weight": "400",
+        "line_height": 24
+      },
+      "label": {
+        "size": 14,
+        "weight": "600",
+        "letter_spacing": 0.1,
+        "usage": "Card Labels, Inputs, Tags"
+      },
+      "caption": {
+        "size": 12,
+        "weight": "500",
+        "color": "#A0A0B0"
+      }
+    }
+  },
+  "spacing": {
+    "xs": 4,
+    "sm": 8,
+    "md": 16,
+    "lg": 24,
+    "xl": 32,
+    "2xl": 48,
+    "safe_area_padding": 20
+  },
+  "components": {
+    "card": {
+      "border_radius": 16,
+      "background": "#232336",
+      "shadow": {
+        "shadowColor": "#000",
+        "shadowOffset": { "width": 0, "height": 4 },
+        "shadowOpacity": 0.2,
+        "shadowRadius": 8,
+        "elevation": 5
+      },
+      "padding": 16,
+      "border": "1px solid rgba(255,255,255,0.05)",
+      "interactions": {
+        "press_scale": 0.97
+      }
+    },
+    "button": {
+      "primary": {
+        "background": "#7B2FF7",
+        "border_radius": 12,
+        "padding_vertical": 16,
+        "padding_horizontal": 24,
+        "text_color": "#FFFFFF",
+        "font_size": 18,
+        "font_weight": "700",
+        "align_items": "center",
+        "justify_content": "center"
+      },
+      "secondary": {
+        "background": "transparent",
+        "border": "2px solid rgba(255,255,255,0.1)",
+        "border_radius": 12,
+        "padding_vertical": 16,
+        "text_color": "#FFFFFF",
+        "font_weight": "600"
+      }
+    },
+    "input": {
+      "background": "#1A1A2E",
+      "border": "1px solid rgba(255,255,255,0.15)",
+      "border_radius": 12,
+      "padding": 16,
+      "text_color": "#FFFFFF",
+      "placeholder_color": "#A0A0B0",
+      "font_size": 16,
+      "focus_border": "#7B2FF7"
+    },
+    "header": {
+      "background": "#1A1A2E",
+      "title_text": "MY KAREN",
+      "title_size": 20,
+      "title_weight": "800",
+      "letter_spacing": 1.5,
+      "border_bottom": "1px solid rgba(255,255,255,0.05)"
+    }
+  },
+  "screens": {
+    "Home": {
+      "layout": "2-column grid (`flexDirection: 'row', flexWrap: 'wrap'`)",
+      "item_width": "48%",
+      "gap": 16,
+      "elements": [
+        "Header with MY KAREN",
+        "Greeting ('Who are we fighting today?')",
+        "8 Category Cards with respective color themes"
+      ]
+    },
+    "Interview": {
+      "layout": "KeyboardAvoidingView with ScrollView",
+      "elements": [
+        "Dynamic question text (h2, 28pt bold)",
+        "TextInput (multiline for detail, single for short)",
+        "Next/Submit CTA Button pinned to bottom or inline"
+      ]
+    },
+    "LetterPreview": {
+      "layout": "ScrollView inside Safe Area",
+      "elements": [
+        "Document container with white background and dark text for realism (#FFFFFF bg, #1A1A2E text, radius 8)",
+        "Monospace or serif font for letter body if possible, else standard",
+        "Copy to Clipboard CTA",
+        "Export/Share CTA"
+      ]
+    },
+    "CustodyCopilot": {
+      "layout": "Chat Interface",
+      "elements": [
+        "Chat list view (FlatList)",
+        "User bubbles (Primary #7B2FF7)",
+        "Copilot bubbles (Secondary #232336)",
+        "Input area pinned to bottom"
+      ]
+    },
+    "History": {
+      "layout": "FlatList",
+      "elements": [
+        "List items for past letters (Title, Date, Category)",
+        "Chevron icon for drill-down"
+      ]
+    },
+    "Paywall": {
+      "layout": "Full screen with background image",
+      "elements": [
+        "Background image (abstract tech)",
+        "Value prop list (Unlock all letters, Copilot access)",
+        "Large Subscribe CTA",
+        "Restore Purchases link"
+      ]
+    }
+  },
+  "media_assets": {
+    "image_urls": [
+      {
+        "url": "https://images.pexels.com/photos/29333569/pexels-photo-29333569.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "category": "paywall_bg",
+        "description": "Abstract glowing streaks for paywall/onboarding background"
+      }
+    ],
+    "icons": {
+      "library": "@expo/vector-icons (Ionicons or Feather)",
+      "strategy": "Use standard React Native vector icons. No custom SVGs needed for MVP."
+    }
+  },
+  "testing": {
+    "instructions": "All interactive elements MUST include a `testID` attribute (React Native equivalent of `data-testid`). E.g., `testID=\"login-submit-button\"`."
+  },
+  "implementation_rules": [
+    "Use StyleSheet.create for all styling, avoid inline styles except for dynamic widths/colors.",
+    "Ensure SafeAreaView is used to avoid notches.",
+    "For the press scale animation of 0.97, use React Native's `Animated` API wrapping a `Pressable` or `TouchableOpacity` with custom active opacity.",
+    "Do not use external UI libraries like Tamagui. Stick to raw RN components.",
+    "Adhere strictly to the Dark Navy #1A1A2E background and Primary Purple #7B2FF7."
+  ]
+}
