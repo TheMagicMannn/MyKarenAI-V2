@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView,
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
@@ -7,6 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/api/client';
+import { useScannerStore } from '../../src/store/scannerStore';
 import {
   COLORS, CATEGORY_COLORS, CATEGORY_LABELS, CATEGORY_ICONS,
   INTERVIEW_QUESTIONS, PREMIUM_CATEGORIES,
@@ -24,9 +25,38 @@ export default function InterviewScreen() {
 
   const [formData, setFormData] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [docAttached, setDocAttached] = useState(false);
+
+  const scanResult = useScannerStore((s) => s.result);
+  const clearScanResult = useScannerStore((s) => s.clearScanResult);
+
+  // Attach scan result when user returns from scanner
+  useEffect(() => {
+    if (scanResult) {
+      const context = [
+        scanResult.summary ? `Document Summary: ${scanResult.summary}` : '',
+        scanResult.key_clauses?.length
+          ? `Key Clauses:\n${scanResult.key_clauses.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
+          : '',
+        scanResult.parties?.length ? `Parties: ${scanResult.parties.join(', ')}` : '',
+        scanResult.important_dates?.length ? `Important Dates: ${scanResult.important_dates.join(', ')}` : '',
+        scanResult.financial_figures?.length ? `Financial Terms: ${scanResult.financial_figures.join(', ')}` : '',
+        scanResult.extracted_text ? `\nFull Document Text:\n${scanResult.extracted_text.slice(0, 4000)}` : '',
+      ].filter(Boolean).join('\n\n');
+
+      setFormData((prev) => ({ ...prev, document_context: context }));
+      setDocAttached(true);
+      clearScanResult();
+    }
+  }, [scanResult]);
 
   function updateField(key: string, value: string) {
     setFormData((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function removeDocument() {
+    setFormData((prev) => { const next = { ...prev }; delete next.document_context; return next; });
+    setDocAttached(false);
   }
 
   async function handleSubmit() {
@@ -71,12 +101,33 @@ export default function InterviewScreen() {
             <Ionicons name={catIcon as any} size={16} color={catColor} />
             <Text style={[styles.categoryLabel, { color: catColor }]}>{catLabel}</Text>
           </View>
-          <View style={{ width: 36 }} />
+          <TouchableOpacity
+            testID="scan-document-button"
+            style={styles.scanBtn}
+            onPress={() => router.push(`/scanner?category=${category || 'other'}`)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="scan" size={16} color={COLORS.primary} />
+            <Text style={styles.scanBtnText}>Scan</Text>
+          </TouchableOpacity>
         </View>
 
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Text style={styles.title}>Tell us what happened</Text>
           <Text style={styles.subtitle}>Fill in as much detail as possible for the strongest letter.</Text>
+
+          {docAttached && (
+            <View testID="document-attached-banner" style={styles.docBanner}>
+              <Ionicons name="document-attach" size={18} color={COLORS.success} />
+              <View style={styles.docBannerContent}>
+                <Text style={styles.docBannerTitle}>Document Attached ✓</Text>
+                <Text style={styles.docBannerSub}>Your document's key clauses will strengthen the letter</Text>
+              </View>
+              <TouchableOpacity testID="remove-document-button" onPress={removeDocument}>
+                <Ionicons name="close-circle" size={20} color={COLORS.textTertiary} />
+              </TouchableOpacity>
+            </View>
+          )}
 
           {questions.map((q, idx) => (
             <View key={q.key} style={styles.inputGroup}>
@@ -99,6 +150,22 @@ export default function InterviewScreen() {
               />
             </View>
           ))}
+
+          {!docAttached && (
+            <TouchableOpacity
+              testID="scan-document-cta"
+              style={styles.scanCta}
+              onPress={() => router.push(`/scanner?category=${category || 'other'}`)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="scan" size={18} color={COLORS.primary} />
+              <View style={styles.scanCtaContent}>
+                <Text style={styles.scanCtaTitle}>Have a relevant document?</Text>
+                <Text style={styles.scanCtaSub}>Scan a lease, custody order, or policy to cite specific clauses</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={COLORS.primary} />
+            </TouchableOpacity>
+          )}
 
           <View style={styles.infoBox}>
             <Ionicons name="information-circle-outline" size={16} color={COLORS.textSecondary} />
@@ -146,9 +213,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20,
   },
   categoryLabel: { fontSize: 13, fontWeight: '700' },
+  scanBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    borderWidth: 1.5, borderColor: COLORS.primary, borderRadius: 10,
+    paddingHorizontal: 10, paddingVertical: 6,
+  },
+  scanBtnText: { fontSize: 12, color: COLORS.primary, fontWeight: '700' },
   scroll: { padding: 20, paddingBottom: 40 },
   title: { fontSize: 24, fontWeight: '700', color: '#FFFFFF', marginBottom: 6 },
-  subtitle: { fontSize: 14, color: COLORS.textSecondary, lineHeight: 20, marginBottom: 24 },
+  subtitle: { fontSize: 14, color: COLORS.textSecondary, lineHeight: 20, marginBottom: 16 },
+  docBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: 'rgba(50,215,75,0.08)', borderRadius: 12, padding: 14, marginBottom: 16,
+    borderWidth: 1, borderColor: 'rgba(50,215,75,0.3)',
+  },
+  docBannerContent: { flex: 1 },
+  docBannerTitle: { fontSize: 14, fontWeight: '700', color: COLORS.success },
+  docBannerSub: { fontSize: 12, color: COLORS.textSecondary, marginTop: 1 },
   inputGroup: { marginBottom: 18 },
   inputLabel: { fontSize: 13, fontWeight: '600', color: COLORS.textSecondary, marginBottom: 7 },
   required: { color: COLORS.error },
@@ -158,6 +239,14 @@ const styles = StyleSheet.create({
     padding: 14, color: '#FFFFFF', fontSize: 15,
   },
   inputMultiline: { height: 110, textAlignVertical: 'top', paddingTop: 14 },
+  scanCta: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: 'rgba(123,47,247,0.08)', borderRadius: 12, padding: 14, marginBottom: 16,
+    borderWidth: 1, borderColor: 'rgba(123,47,247,0.25)',
+  },
+  scanCtaContent: { flex: 1 },
+  scanCtaTitle: { fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
+  scanCtaSub: { fontSize: 12, color: COLORS.textSecondary, marginTop: 2 },
   infoBox: {
     flexDirection: 'row', gap: 8, alignItems: 'flex-start',
     backgroundColor: COLORS.bgTertiary, borderRadius: 12, padding: 14, marginBottom: 24,

@@ -37,6 +37,7 @@ function RootLayoutNav() {
       <Stack.Screen name="interview/[category]" options={{ presentation: 'card' }} />
       <Stack.Screen name="letter/[id]" options={{ presentation: 'card' }} />
       <Stack.Screen name="custody" options={{ presentation: 'card' }} />
+      <Stack.Screen name="scanner" options={{ presentation: 'card' }} />
       <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
     </Stack>
   );

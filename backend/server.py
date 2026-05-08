@@ -13,7 +13,7 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from bson import ObjectId
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -422,6 +422,17 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
 
 The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send."""
 
+    # If scanned document context provided, enrich the prompt
+    doc_context = req.form_data.get('document_context', '').strip()
+    if doc_context:
+        user_message_text += f"""
+
+IMPORTANT — DOCUMENT CONTEXT: The user has scanned a relevant legal document. Reference specific clauses, dates, and provisions from it in the letter:
+
+{doc_context[:3500]}
+
+Cite specific clauses from the above document (by number/heading if visible) to make the letter more legally compelling."""
+
     try:
         session_id = f"letter-{user_id}-{uuid.uuid4()}"
         chat = LlmChat(
@@ -563,6 +574,87 @@ async def add_credits(current_user=Depends(get_current_user)):
     )
     updated = await db.users.find_one({"_id": current_user["_id"]})
     return {"success": True, "letter_credits": updated.get("letter_credits", 5)}
+
+
+# ─── DOCUMENT EXTRACTION (OCR via GPT-4o Vision) ─────────────────────────────
+class DocumentExtractRequest(BaseModel):
+    image_base64: str
+    image_type: str = "image/jpeg"
+    document_type: Optional[str] = "other"
+
+
+DOCUMENT_EXTRACT_PROMPT = """You are an expert legal document processing specialist with OCR capabilities.
+
+Extract all information from the provided document image and return a JSON object with EXACTLY these fields:
+{
+  "document_type": "one of: custody_order, lease_agreement, insurance_policy, employment_contract, receipt, legal_notice, other",
+  "extracted_text": "complete verbatim text from the document preserving structure, headings, numbered sections, signatures",
+  "key_clauses": ["most legally significant provision 1", "provision 2", ...],
+  "parties": ["full name or entity 1", "full name 2"],
+  "important_dates": ["e.g. Effective Date: 1 Jan 2024", "Lease End: 31 Dec 2024"],
+  "financial_figures": ["e.g. Monthly Rent: $1,200", "Security Deposit: $2,400"],
+  "summary": "2-3 sentence plain English summary of what this document is and its most important points"
+}
+
+Rules:
+- Return ONLY the raw JSON object with no other text, no markdown code blocks
+- If a field has no data, use [] for arrays and "" for strings
+- key_clauses: extract the 5-10 most legally significant provisions only
+- Be thorough — extract ALL visible text including fine print
+"""
+
+
+@api_router.post("/documents/extract")
+async def extract_document(req: DocumentExtractRequest, current_user=Depends(get_current_user)):
+    if not req.image_base64:
+        raise HTTPException(status_code=400, detail="image_base64 is required")
+
+    try:
+        session_id = f"ocr-{current_user['_id']}-{uuid.uuid4()}"
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=session_id,
+            system_message=DOCUMENT_EXTRACT_PROMPT,
+        ).with_model("openai", "gpt-4o")
+
+        image_content = ImageContent(image_base64=req.image_base64)
+
+        response = await chat.send_message(
+            UserMessage(
+                text="Extract all text and key information from this document image. Return only the JSON object.",
+                file_contents=[image_content],
+            )
+        )
+
+        # Strip markdown code fences if present
+        clean = response.strip()
+        if clean.startswith("```"):
+            clean = clean.split("```")[1]
+            if clean.startswith("json"):
+                clean = clean[4:]
+            clean = clean.strip()
+
+        import json
+        try:
+            result = json.loads(clean)
+        except json.JSONDecodeError:
+            # Fallback: return raw text if JSON parsing fails
+            result = {
+                "document_type": req.document_type or "other",
+                "extracted_text": clean,
+                "key_clauses": [],
+                "parties": [],
+                "important_dates": [],
+                "financial_figures": [],
+                "summary": "Document text extracted successfully.",
+            }
+
+        logger.info(f"Document extracted for user {current_user['_id']}, type: {result.get('document_type')}")
+        return result
+
+    except Exception as e:
+        logger.error(f"Document extraction error: {e}")
+        raise HTTPException(status_code=500, detail="Document extraction failed. Please ensure the image is clear and try again.")
 
 
 # ─── HEALTH ───────────────────────────────────────────────────────────────────

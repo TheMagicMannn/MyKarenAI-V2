@@ -89,4 +89,18 @@ export const api = {
     request<{ success: boolean; letter_credits: number }>('/api/credits/add', {
       method: 'POST',
     }),
+
+  extractDocument: (image_base64: string, image_type: string, document_type: string) =>
+    request<{
+      document_type: string;
+      extracted_text: string;
+      key_clauses: string[];
+      parties: string[];
+      important_dates: string[];
+      financial_figures: string[];
+      summary: string;
+    }>('/api/documents/extract', {
+      method: 'POST',
+      body: JSON.stringify({ image_base64, image_type, document_type }),
+    }),
 };

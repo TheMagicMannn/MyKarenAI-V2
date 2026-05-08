@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, SafeAreaView,
-  ScrollView, Share, Platform,
+  ScrollView, Share, Platform, ActivityIndicator,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator } from 'react-native';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 import { api } from '../../src/api/client';
 import { COLORS, CATEGORY_COLORS, CATEGORY_LABELS } from '../../src/constants';
 
@@ -15,6 +16,7 @@ export default function LetterPreviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const { data: letter, isLoading, error } = useQuery({
     queryKey: ['letter', id],
@@ -35,6 +37,72 @@ export default function LetterPreviewScreen() {
       message: letter.letter_text,
       title: letter.title,
     });
+  }
+
+  async function handleExportPdf() {
+    if (!letter) return;
+    setExporting(true);
+    try {
+      const safeText = letter.letter_text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br/>');
+
+      const categoryLabel = CATEGORY_LABELS[letter.category] || letter.category;
+      const dateStr = new Date().toLocaleDateString('en-GB', {
+        day: '2-digit', month: 'long', year: 'numeric',
+      });
+
+      const html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: 'Georgia', 'Times New Roman', serif; font-size: 12pt; line-height: 1.7; margin: 60px; color: #1a1a1a; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; padding-bottom: 16px; border-bottom: 2px solid #7B2FF7; }
+    .app-name { font-size: 18pt; font-weight: bold; color: #7B2FF7; letter-spacing: 2px; }
+    .date { font-size: 10pt; color: #666; }
+    .category-badge { display: inline-block; background: #f0e8ff; color: #7B2FF7; padding: 4px 14px; border-radius: 20px; font-size: 10pt; font-weight: bold; margin-bottom: 24px; }
+    .letter-body { white-space: pre-wrap; word-wrap: break-word; font-size: 11.5pt; line-height: 1.8; }
+    .disclaimer { margin-top: 40px; padding-top: 14px; border-top: 1px solid #ddd; font-size: 8.5pt; color: #999; font-style: italic; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="app-name">MY KAREN</div>
+    <div class="date">Generated: ${dateStr}</div>
+  </div>
+  <div class="category-badge">${categoryLabel}</div>
+  <div class="letter-body">${safeText}</div>
+  <div class="disclaimer">
+    MyKaren is a self-help tool, not a law firm. This document does not constitute legal advice.
+    Always consult a qualified lawyer for your specific situation. MyKaren.app
+  </div>
+</body>
+</html>
+      `;
+
+      const { uri } = await Print.printToFileAsync({ html, base64: false });
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: `Share ${letter.title}`,
+          UTI: 'com.adobe.pdf',
+        });
+      } else {
+        await Share.share({ url: uri, title: letter.title });
+      }
+    } catch (e: any) {
+      // Web fallback — print to browser
+      if (Platform.OS === 'web') {
+        await Share.share({ message: letter.letter_text, title: letter.title });
+      }
+    } finally {
+      setExporting(false);
+    }
   }
 
   if (isLoading) {
@@ -83,6 +151,21 @@ export default function LetterPreviewScreen() {
         <TouchableOpacity testID="share-letter-button" style={styles.actionBtn} onPress={handleShare} activeOpacity={0.8}>
           <Ionicons name="share-outline" size={18} color="#FFFFFF" />
           <Text style={styles.actionText}>Share</Text>
+        </TouchableOpacity>
+        <View style={styles.actionDivider} />
+        <TouchableOpacity
+          testID="export-pdf-button"
+          style={styles.actionBtn}
+          onPress={handleExportPdf}
+          disabled={exporting}
+          activeOpacity={0.8}
+        >
+          {exporting ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Ionicons name="document-attach-outline" size={18} color="#FFFFFF" />
+          )}
+          <Text style={styles.actionText}>{exporting ? '...' : 'PDF'}</Text>
         </TouchableOpacity>
         <View style={styles.actionDivider} />
         <TouchableOpacity
