@@ -480,11 +480,19 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
 
     system_prompt = CATEGORY_PROMPTS.get(req.category, CATEGORY_PROMPTS["other"])
 
-    # State-aware augmentation (US users only)
+    # State-aware augmentation
     personal_info = current_user.get("personal_info", {})
     user_state = (personal_info.get("state") or "").strip()
     user_country = (personal_info.get("country") or "").strip().lower()
     is_us = user_country in {"united states", "usa", "us", "u.s.", "u.s.a.", "u.s.a", "america"}
+    is_uk = user_country in {"united kingdom", "uk", "u.k.", "england", "scotland", "wales", "northern ireland", "great britain", "britain"}
+    is_ireland = user_country in {"ireland", "republic of ireland", "ie"}
+    is_canada = user_country in {"canada", "ca"}
+    is_australia = user_country in {"australia", "au"}
+    is_eu = user_country in {
+        "germany", "france", "spain", "italy", "netherlands", "belgium", "portugal",
+        "sweden", "denmark", "finland", "austria", "poland", "czech republic", "greece",
+    }
     state_aware_categories = {"landlord", "custody", "insurance", "work", "banned"}
 
     state_directive = ""
@@ -509,6 +517,58 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
                 "(Settings → Personal Details) and regenerate this letter for state-specific "
                 "citations.]' Then proceed with FEDERAL law citations only and generic "
                 "principles — do NOT fabricate or guess state statutes."
+            )
+        elif is_uk:
+            state_directive = (
+                "\n\nJURISDICTION DIRECTIVE: The sender is a UK resident. You MUST cite UK "
+                "law and statutes ONLY — do NOT cite any US state statutes. Use the "
+                "appropriate UK Acts for the category (e.g. landlord: Landlord and Tenant Act "
+                "1985 s.11, Homes (Fitness for Human Habitation) Act 2018; employment: "
+                "Equality Act 2010, Employment Rights Act 1996; consumer: Consumer Rights "
+                "Act 2015; insurance: FCA ICOBS rules, Financial Ombudsman Service). Refer "
+                "to the relevant UK regulator or ombudsman for escalation. Where applicable "
+                "in Scotland or Northern Ireland, mention the equivalent local statute."
+            )
+        elif is_ireland:
+            state_directive = (
+                "\n\nJURISDICTION DIRECTIVE: The sender is in the Republic of Ireland. Cite "
+                "Irish statutes ONLY — do NOT cite US or UK law. Use Residential Tenancies "
+                "Act 2004 (landlord), Employment Equality Acts 1998-2015 (work), Consumer "
+                "Protection Act 2007, etc. Reference the Workplace Relations Commission, "
+                "RTB, or Financial Services and Pensions Ombudsman as applicable."
+            )
+        elif is_canada:
+            state_directive = (
+                "\n\nJURISDICTION DIRECTIVE: The sender is in Canada. Cite Canadian federal "
+                "and provincial law ONLY — do NOT cite US state statutes. If a Canadian "
+                "province is provided, cite that province's laws (e.g. Ontario Residential "
+                "Tenancies Act 2006). Otherwise, cite federal law and recommend the user "
+                "add their province for province-specific citations."
+            )
+        elif is_australia:
+            state_directive = (
+                "\n\nJURISDICTION DIRECTIVE: The sender is in Australia. Cite Australian "
+                "Commonwealth and state law ONLY — do NOT cite US state statutes. Reference "
+                "the relevant state's Residential Tenancies Act, Fair Work Act 2009, "
+                "Australian Consumer Law (ACL), etc."
+            )
+        elif is_eu:
+            state_directive = (
+                "\n\nJURISDICTION DIRECTIVE: The sender is in an EU member state. Cite EU "
+                "directives and the relevant national implementations ONLY — do NOT cite US "
+                "state statutes. Use Consumer Sales Directive, GDPR, Working Time Directive, "
+                "Equal Treatment Framework Directive, and the equivalent national civil/"
+                "employment codes."
+            )
+        elif user_country:
+            # Other countries — explicit non-US directive
+            country_display = personal_info.get("country", user_country.title())
+            state_directive = (
+                f"\n\nJURISDICTION DIRECTIVE: The sender is in {country_display}. Do NOT "
+                f"cite US state statutes. Cite the relevant {country_display} national "
+                f"laws, regulations, and ombudsman processes only. If you are uncertain "
+                f"about specific {country_display} statutes, state generic legal principles "
+                f"and recommend the user consult a local solicitor."
             )
 
     # Build user message from form data

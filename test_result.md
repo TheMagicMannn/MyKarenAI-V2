@@ -340,11 +340,11 @@ backend_v4:
 
   - task: "State-aware letter prompts (US users with state vs. without)"
     implemented: true
-    working: false
+    working: true
     file: "/app/backend/server.py"
-    stuck_count: 1
+    stuck_count: 0
     priority: "high"
-    needs_retesting: true
+    needs_retesting: false
     status_history:
         -working: "NA"
         -agent: "main"
@@ -389,6 +389,21 @@ backend_v4:
               outside the US, appends a JURISDICTION DIRECTIVE telling the AI which
               country's law to cite (UK → "Landlord and Tenant Act 1985 s.11";
               EU/Ireland/Australia → equivalent). Mirror the US directive style.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            UK FIX VERIFIED via /tmp/uk_retest.py against the public backend URL.
+            Steps: login test@mykaren.com (credits=6), PUT profile {country:"United
+            Kingdom", state:""} → 200, POST /letters/generate landlord category with
+            "Mould in living room walls" issue → 200 (letter_text length 2055 chars).
+            UK markers matched: ["landlord and tenant act", "1985", "section 11",
+            "united kingdom", "homes (fitness for human habitation)"]. Letter cites
+            "Landlord and Tenant Act 1985, specifically section 11" AND "Homes
+            (Fitness for Human Habitation) Act 2018". US-leakage markers: NONE
+            (no "California Civil Code", no "§1941", no "RPL §235-b", no "Texas
+            Property Code"). "without your state" warning: NOT present (correctly
+            suppressed for non-US users). All three assertions PASS — non-US
+            jurisdiction directive is now working correctly. Marking task working:true.
 
   - task: "Auto-save letter to vault folder + attached_vault_doc_ids field"
     implemented: true
@@ -430,8 +445,7 @@ backend_v4:
             Auto-save flow fully working end-to-end including persistence and history.
 
 test_plan_v4:
-  current_focus:
-    - "State-aware letter prompts (US users with state vs. without)"
+  current_focus: []
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
