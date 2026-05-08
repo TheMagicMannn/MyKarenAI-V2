@@ -282,3 +282,183 @@ agent_communication:
            clauses ("EU261", "EC 261", "14 days"). Letter saved to history and
            retrievable by id. /api/credits/add works.
         No critical issues. Main agent can summarise and finish.
+
+
+# ─── ITERATION 4 — Folders + State-Aware AI + Auto-Save Letter ──────────────
+backend_v4:
+  - task: "Vault Folders CRUD (preset auto-create + custom + move)"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            New endpoints:
+            - GET /api/vault/folders → on first call, auto-creates 7 preset folders
+              (lease, custody, insurance, employment, receipts, legal, other) and
+              back-fills folder_id on existing docs that match the document_type.
+              Returns folders with document_count.
+            - POST /api/vault/folders {name, icon?, color?} → create custom folder
+            - PATCH /api/vault/folders/{id} {name?, icon?, color?}
+            - DELETE /api/vault/folders/{id} → preset folders are protected (400),
+              custom folder deletion unfiles its documents (sets folder_id=null).
+            - PATCH /api/vault/documents/{id}/move {folder_id} → move to folder or null.
+            - POST /api/vault/save now accepts optional folder_id with validation.
+            - GET /api/vault/documents now accepts ?folder_id query (special value
+              "unfiled" filters for null/missing folder_id).
+            - VaultDocumentResponse now exposes folder_id and letter_id fields.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            All 19 vault folder checks PASS in /app/backend_test_v4.py.
+            ✓ 1.1 First GET /vault/folders auto-creates exactly 7 presets with all required
+              fields (id, name, icon, color, is_preset=true, preset_key, document_count=0,
+              created_at). Names: Lease/Tenancy, Custody & Family, Insurance, Employment,
+              Receipts & Bills, Legal Notices, Other Documents.
+            ✓ 1.2 Second GET still returns 7 (no duplication).
+            ✓ 1.3 POST custom folder → returns is_preset=false, full payload.
+            ✓ 1.4 GET → 8 folders with new custom one present.
+            ✓ 1.5 PATCH rename returns {"success": true}.
+            ✓ 1.6 DELETE preset (lease) → 400 "Preset folders cannot be deleted".
+            ✓ 1.7 POST /vault/save with lease folder_id → response folder_id populated.
+            ✓ 1.8 GET folders → lease document_count=1.
+            ✓ 1.9 GET ?folder_id={lease_id} → returns the saved doc.
+            ✓ 1.10 GET ?folder_id=unfiled → does NOT contain that doc.
+            ✓ 1.11 PATCH /move → folder_id=custom, returns success.
+            ✓ 1.12 GET doc → folder_id is custom.
+            ✓ 1.13 PATCH /move with folder_id=null → unfiled.
+            ✓ 1.14 GET doc → folder_id is null.
+            ✓ 1.15 DELETE custom folder → 200, removed from list.
+            ✓ 1.16 POST /vault/save with invalid folder_id → 400 "Invalid folder".
+            ✓ 1.17 PATCH /move with invalid folder_id → 400.
+            ✓ 1.18 GET /vault/folders without token → 401.
+            All endpoints fully working end-to-end.
+
+  - task: "State-aware letter prompts (US users with state vs. without)"
+    implemented: true
+    working: false
+    file: "/app/backend/server.py"
+    stuck_count: 1
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            Letter generation now detects:
+            - User is in the United States (country matches "united states"/"usa"/etc)
+            - User has provided a state in personal_info
+            For categories {landlord, custody, insurance, work, banned}:
+            - If US + state → instruct AI to cite that state's specific statute numbers
+              (e.g. CA Civil Code §1941, NY RPL §235-b, TX Property Code §92.056)
+            - If US + NO state → instruct AI to insert prefatory note at top:
+              "[NOTE TO USER: Without your state, MyKaren cannot validate or reference
+              specific state statutes... Add your state in Personal Details.]"
+              Then use only federal law and generic principles. Must not fabricate state
+              statutes.
+            For non-US (UK/EU) → no state directive (existing behaviour).
+        -working: false
+        -agent: "testing"
+        -comment: |
+            2 of 3 sub-checks pass; 1 critical failure for non-US users.
+            ✓ 2.2 PASS — US+CA landlord letter cites California statutes (matched:
+              "california", "civil code", "§1941", "1941", "1942") and contains NO
+              "MyKaren cannot validate" warning. Letter length ~2180 chars.
+            ✓ 2.4 PASS — US+no-state landlord letter includes the warning prefatory
+              note (matched: "without your state", "personal details", "cannot validate").
+            ✗ 2.6 FAIL — UK landlord letter does NOT reference UK law. AI generated a
+              letter citing "California Civil Code §1941-1942" and "California Civil
+              Code §1942.4" even though country was set to "United Kingdom". None of
+              the expected UK markers matched ("Landlord and Tenant Act", "1985",
+              "section 11", "s.11", "united kingdom" in the legal-citation context).
+              The "no US warning" half of the assertion does pass.
+
+              ROOT CAUSE: server.py only injects a JURISDICTION DIRECTIVE for
+              is_us=True users. For non-US users (country="United Kingdom") there is
+              NO directive at all — the AI sees only the system prompt which lists US
+              states FIRST followed by UK as one of many options. With minimal
+              form_data and remnant US-style address (e.g. "San Francisco" left over
+              from earlier profile updates the spec doesn't clear), GPT-4o-mini
+              defaults to California law.
+
+              FIX: Add a non-US branch in /api/letters/generate that, when user is
+              outside the US, appends a JURISDICTION DIRECTIVE telling the AI which
+              country's law to cite (UK → "Landlord and Tenant Act 1985 s.11";
+              EU/Ireland/Australia → equivalent). Mirror the US directive style.
+
+  - task: "Auto-save letter to vault folder + attached_vault_doc_ids field"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            LetterGenerateRequest now has attached_vault_doc_ids: List[str].
+            After successful generation, if the user attached vault docs and they
+            share a folder → letter is auto-saved as a vault entry of file_type="letter"
+            in that same folder, linked via letter_id. If multiple folders or none,
+            falls back to the preset folder matching the category. Letter doc itself
+            stores saved_to_folder_id and saved_to_folder_name. LetterResponse
+            (and history/get-letter responses) now include these two fields.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            All 9 sub-checks PASS in /app/backend_test_v4.py.
+            ✓ 3.1 PUT profile back to US/CA.
+            ✓ 3.2 Lease preset folder retrievable; name == "Lease / Tenancy".
+            ✓ 3.3 Saved Tenancy Agreement into lease folder.
+            ✓ 3.4 generate w/ attached_vault_doc_ids=[lease_doc] → response includes
+              saved_to_folder_id == lease_id and saved_to_folder_name == "Lease / Tenancy".
+            ✓ 3.5 GET /vault/documents?folder_id=lease → contains BOTH original doc
+              AND a new file_type="letter" entry with letter_id matching, name
+              starting with "Letter — ".
+            ✓ 3.6 GET /letters/{id} → saved_to_folder_id/name populated.
+            ✓ 3.7 GET /letters/history → first letter has folder fields.
+            ✓ 3.8 generate WITHOUT attachments (flight category) → saved_to_folder_id
+              is null (no auto-save).
+            ✓ 3.9 Edge case — 2 attached docs from Insurance + Employment folders,
+              category="work" → falls back to "Employment" preset (saved_to_folder_id
+              and name correctly resolved). Category-to-preset map works.
+            Auto-save flow fully working end-to-end including persistence and history.
+
+test_plan_v4:
+  current_focus:
+    - "State-aware letter prompts (US users with state vs. without)"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication_v4:
+    -agent: "main"
+    -message: |
+        Phase 4 — Backend complete: folders + state-aware AI + auto-save letter to
+        folder. Three new tasks above need testing. Use existing test user from
+        /app/memory/test_credentials.md. Frontend not yet updated (next step).
+    -agent: "testing"
+    -message: |
+        Backend v4 testing complete via /app/backend_test_v4.py — 34/35 checks PASS.
+        ✅ Vault Folders CRUD: 19/19 — preset auto-create (no duplication), custom
+           CRUD, preset-protect on delete, save with folder_id, list filters
+           (folder_id + "unfiled"), move to folder/null, validation errors for bad
+           folder_id, 401 without token. All happy paths and edge cases pass.
+        ✅ Auto-save letter to vault: 9/9 — saved_to_folder_id/name returned on
+           generate, persisted on letter doc, surfaced in /letters/{id} and
+           /letters/history. Vault entry of file_type="letter" created in correct
+           folder. No-attachments case correctly skips auto-save. Multi-folder
+           fallback to category preset (work → Employment) works.
+        ✅ State-aware letters (US): both branches work — US+CA cites California
+           statutes (Civil Code §1941-1942), US+no-state inserts the "without your
+           state / cannot validate / personal details" warning prefatory note.
+        ❌ State-aware letters (non-US/UK): UK landlord letter still cites
+           California statutes instead of UK Landlord and Tenant Act 1985 s.11.
+           No JURISDICTION DIRECTIVE is added for non-US users in server.py — the
+           AI sees only the system prompt (which lists US states first) and defaults
+           to California. Needs a UK/EU directive branch added to generate_letter.

@@ -137,6 +137,7 @@ class UserResponse(BaseModel):
 class LetterGenerateRequest(BaseModel):
     category: str
     form_data: Dict[str, Any]
+    attached_vault_doc_ids: List[str] = []
 
 
 class LetterResponse(BaseModel):
@@ -146,6 +147,8 @@ class LetterResponse(BaseModel):
     letter_text: str
     created_at: str
     form_data: Dict[str, Any]
+    saved_to_folder_id: Optional[str] = None
+    saved_to_folder_name: Optional[str] = None
 
 
 class CustodyChatRequest(BaseModel):
@@ -318,6 +321,72 @@ CATEGORY_TITLES = {
 PREMIUM_CATEGORIES = {"insurance", "banned", "custody"}
 
 
+# ─── PRESET FOLDERS ───────────────────────────────────────────────────────────
+PRESET_FOLDERS = [
+    {"key": "lease",     "name": "Lease / Tenancy",     "icon": "home",          "color": "#0A84FF", "doc_types": ["lease_agreement"]},
+    {"key": "custody",   "name": "Custody & Family",    "icon": "people",        "color": "#BF5AF2", "doc_types": ["custody_order"]},
+    {"key": "insurance", "name": "Insurance",           "icon": "shield",        "color": "#32D74B", "doc_types": ["insurance_policy"]},
+    {"key": "employment","name": "Employment",          "icon": "briefcase",     "color": "#9898A0", "doc_types": ["employment_contract"]},
+    {"key": "receipts",  "name": "Receipts & Bills",    "icon": "receipt",       "color": "#FF9F0A", "doc_types": ["receipt"]},
+    {"key": "legal",     "name": "Legal Notices",       "icon": "document-text", "color": "#FF453A", "doc_types": ["legal_notice"]},
+    {"key": "other",     "name": "Other Documents",     "icon": "folder",        "color": "#5AC8FA", "doc_types": ["other"]},
+]
+
+
+async def ensure_preset_folders(user_id: str) -> List[dict]:
+    """Create the 7 preset folders for a user if they don't exist yet.
+    Also back-fills folder_id on existing vault docs that match a preset.
+    Returns the full folder list (preset + custom) in display order."""
+    existing = await db.vault_folders.find({"user_id": user_id, "is_preset": True}).to_list(50)
+    existing_keys = {f.get("preset_key") for f in existing}
+    now = datetime.now(timezone.utc).isoformat()
+    created_keys: List[str] = []
+
+    for preset in PRESET_FOLDERS:
+        if preset["key"] in existing_keys:
+            continue
+        folder = {
+            "_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "name": preset["name"],
+            "icon": preset["icon"],
+            "color": preset["color"],
+            "is_preset": True,
+            "preset_key": preset["key"],
+            "created_at": now,
+        }
+        await db.vault_folders.insert_one(folder)
+        created_keys.append(preset["key"])
+
+    if created_keys:
+        # Back-fill folder_id on existing docs by document_type
+        for preset in PRESET_FOLDERS:
+            if preset["key"] not in created_keys:
+                continue
+            folder = await db.vault_folders.find_one(
+                {"user_id": user_id, "preset_key": preset["key"]}
+            )
+            if folder and preset["doc_types"]:
+                await db.vault_documents.update_many(
+                    {
+                        "user_id": user_id,
+                        "document_type": {"$in": preset["doc_types"]},
+                        "$or": [{"folder_id": {"$exists": False}}, {"folder_id": None}],
+                    },
+                    {"$set": {"folder_id": folder["_id"]}},
+                )
+
+    folders = await db.vault_folders.find({"user_id": user_id}).to_list(200)
+    # Preset folders first (by their fixed order), then custom
+    preset_order = {p["key"]: i for i, p in enumerate(PRESET_FOLDERS)}
+    folders.sort(key=lambda f: (
+        0 if f.get("is_preset") else 1,
+        preset_order.get(f.get("preset_key"), 999),
+        f.get("name", "").lower(),
+    ))
+    return folders
+
+
 # ─── AUTH ROUTES ──────────────────────────────────────────────────────────────
 @api_router.post("/auth/register", response_model=TokenResponse)
 async def register(req: RegisterRequest):
@@ -411,6 +480,37 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
 
     system_prompt = CATEGORY_PROMPTS.get(req.category, CATEGORY_PROMPTS["other"])
 
+    # State-aware augmentation (US users only)
+    personal_info = current_user.get("personal_info", {})
+    user_state = (personal_info.get("state") or "").strip()
+    user_country = (personal_info.get("country") or "").strip().lower()
+    is_us = user_country in {"united states", "usa", "us", "u.s.", "u.s.a.", "u.s.a", "america"}
+    state_aware_categories = {"landlord", "custody", "insurance", "work", "banned"}
+
+    state_directive = ""
+    if req.category in state_aware_categories:
+        if is_us and user_state:
+            state_directive = (
+                f"\n\nJURISDICTION DIRECTIVE: The sender is a resident of {user_state}, "
+                f"United States. You MUST cite specific {user_state} state statutes, codes, "
+                f"or case law that govern this matter wherever applicable. Where federal law "
+                f"applies, cite that too. Do NOT cite laws from other states unless directly "
+                f"relevant. Use {user_state}'s actual statutory section numbers (e.g. for "
+                f"California landlord-tenant: Civil Code §§1941-1942; for New York: RPL §235-b; "
+                f"for Texas: Property Code §92.056) — pick what's correct for {user_state}."
+            )
+        elif is_us and not user_state:
+            state_directive = (
+                "\n\nJURISDICTION DIRECTIVE: The sender is in the United States but has NOT "
+                "yet provided their state. You MUST include a clearly-worded prefatory note at "
+                "the very top of the letter (italicised or bracketed) stating: '[NOTE TO USER: "
+                "Without your state, MyKaren cannot validate or reference specific state "
+                "statutes, laws, or active case law. Add your state in Personal Details "
+                "(Settings → Personal Details) and regenerate this letter for state-specific "
+                "citations.]' Then proceed with FEDERAL law citations only and generic "
+                "principles — do NOT fabricate or guess state statutes."
+            )
+
     # Build user message from form data
     form_lines = []
     for key, value in req.form_data.items():
@@ -423,10 +523,9 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
 
 {form_text}
 
-The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send."""
+The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send.{state_directive}"""
 
     # Inject user's personal info as sender details
-    personal_info = current_user.get("personal_info", {})
     full_name = personal_info.get("full_name") or current_user.get("full_name") or req.form_data.get("your_name") or req.form_data.get("tenant_name") or req.form_data.get("passenger_names") or ""
     if personal_info or full_name:
         sender_parts = list(filter(None, [
@@ -485,6 +584,7 @@ Cite specific clauses from the above document (by number/heading if visible) to 
 
     # Save letter
     letter_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
     letter_doc = {
         "_id": letter_id,
         "user_id": user_id,
@@ -492,9 +592,81 @@ Cite specific clauses from the above document (by number/heading if visible) to 
         "title": CATEGORY_TITLES.get(req.category, "Complaint Letter"),
         "letter_text": letter_text,
         "form_data": req.form_data,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_iso,
     }
     await db.letters.insert_one(letter_doc)
+
+    # Auto-save letter to vault folder when user attached vault docs that share a folder.
+    saved_to_folder_id: Optional[str] = None
+    saved_to_folder_name: Optional[str] = None
+    if req.attached_vault_doc_ids:
+        attached_docs = await db.vault_documents.find({
+            "_id": {"$in": req.attached_vault_doc_ids},
+            "user_id": user_id,
+        }).to_list(50)
+        folder_ids = {d.get("folder_id") for d in attached_docs if d.get("folder_id")}
+        target_folder_id: Optional[str] = None
+        if len(folder_ids) == 1:
+            target_folder_id = next(iter(folder_ids))
+        else:
+            # Fall back to the preset folder matching this letter category, if it exists
+            CATEGORY_TO_PRESET = {
+                "landlord": "lease",
+                "custody": "custody",
+                "insurance": "insurance",
+                "work": "employment",
+                "banned": "legal",
+                "flight": "receipts",
+                "product": "receipts",
+                "other": "other",
+            }
+            preset_key = CATEGORY_TO_PRESET.get(req.category)
+            if preset_key:
+                preset_folder = await db.vault_folders.find_one({
+                    "user_id": user_id, "preset_key": preset_key
+                })
+                if preset_folder:
+                    target_folder_id = str(preset_folder["_id"])
+
+        if target_folder_id:
+            folder_doc = await db.vault_folders.find_one({"_id": target_folder_id, "user_id": user_id})
+            if folder_doc:
+                saved_to_folder_id = target_folder_id
+                saved_to_folder_name = folder_doc.get("name")
+                # Persist on the letter so history shows folder badge
+                await db.letters.update_one(
+                    {"_id": letter_id},
+                    {"$set": {
+                        "saved_to_folder_id": saved_to_folder_id,
+                        "saved_to_folder_name": saved_to_folder_name,
+                    }},
+                )
+                # Save a vault entry pointing to this letter
+                vault_letter_id = str(uuid.uuid4())
+                doc_type_for_letter = {
+                    "landlord": "legal_notice", "custody": "custody_order",
+                    "insurance": "legal_notice", "work": "legal_notice",
+                    "banned": "legal_notice", "flight": "legal_notice",
+                    "product": "legal_notice", "other": "legal_notice",
+                }.get(req.category, "legal_notice")
+                first_para = (letter_text.split("\n\n")[0] if letter_text else "")[:280]
+                await db.vault_documents.insert_one({
+                    "_id": vault_letter_id,
+                    "user_id": user_id,
+                    "name": f"Letter — {CATEGORY_TITLES.get(req.category, 'Complaint')}",
+                    "document_type": doc_type_for_letter,
+                    "original_filename": "",
+                    "file_type": "letter",
+                    "summary": first_para,
+                    "extracted_text": letter_text[:15000],
+                    "key_clauses": [],
+                    "parties": [],
+                    "important_dates": [now_iso[:10]],
+                    "financial_figures": [],
+                    "created_at": now_iso,
+                    "folder_id": target_folder_id,
+                    "letter_id": letter_id,
+                })
 
     return LetterResponse(
         id=letter_id,
@@ -503,6 +675,8 @@ Cite specific clauses from the above document (by number/heading if visible) to 
         letter_text=letter_text,
         created_at=letter_doc["created_at"],
         form_data=req.form_data,
+        saved_to_folder_id=saved_to_folder_id,
+        saved_to_folder_name=saved_to_folder_name,
     )
 
 
@@ -519,6 +693,8 @@ async def get_history(current_user=Depends(get_current_user)):
             letter_text=l["letter_text"],
             created_at=l["created_at"],
             form_data=l.get("form_data", {}),
+            saved_to_folder_id=l.get("saved_to_folder_id"),
+            saved_to_folder_name=l.get("saved_to_folder_name"),
         ))
     return result
 
@@ -535,6 +711,8 @@ async def get_letter(letter_id: str, current_user=Depends(get_current_user)):
         letter_text=letter["letter_text"],
         created_at=letter["created_at"],
         form_data=letter.get("form_data", {}),
+        saved_to_folder_id=letter.get("saved_to_folder_id"),
+        saved_to_folder_name=letter.get("saved_to_folder_name"),
     )
 
 
@@ -680,13 +858,14 @@ class VaultSaveRequest(BaseModel):
     name: str
     document_type: str
     original_filename: Optional[str] = ""
-    file_type: str = "image"  # image | pdf | docx | xlsx
+    file_type: str = "image"  # image | pdf | docx | xlsx | letter
     summary: str = ""
     extracted_text: str = ""
     key_clauses: List[str] = []
     parties: List[str] = []
     important_dates: List[str] = []
     financial_figures: List[str] = []
+    folder_id: Optional[str] = None
 
 
 class VaultAnalyzeRequest(BaseModel):
@@ -709,10 +888,39 @@ class VaultDocumentResponse(BaseModel):
     important_dates: List[str]
     financial_figures: List[str]
     created_at: str
+    folder_id: Optional[str] = None
+    letter_id: Optional[str] = None
 
 
 class VaultRenameRequest(BaseModel):
     name: str
+
+
+class VaultMoveRequest(BaseModel):
+    folder_id: Optional[str] = None  # None = unfile
+
+
+class FolderCreateRequest(BaseModel):
+    name: str
+    icon: Optional[str] = "folder"
+    color: Optional[str] = "#5AC8FA"
+
+
+class FolderUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+
+
+class FolderResponse(BaseModel):
+    id: str
+    name: str
+    icon: str
+    color: str
+    is_preset: bool
+    preset_key: Optional[str] = None
+    document_count: int
+    created_at: str
 
 
 class UserProfileRequest(BaseModel):
@@ -800,6 +1008,13 @@ async def vault_save(req: VaultSaveRequest, current_user=Depends(get_current_use
     doc_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
 
+    # Validate folder belongs to user (if provided)
+    folder_id = req.folder_id
+    if folder_id:
+        folder = await db.vault_folders.find_one({"_id": folder_id, "user_id": user_id})
+        if not folder:
+            raise HTTPException(status_code=400, detail="Invalid folder")
+
     doc = {
         "_id": doc_id,
         "user_id": user_id,
@@ -814,15 +1029,21 @@ async def vault_save(req: VaultSaveRequest, current_user=Depends(get_current_use
         "important_dates": req.important_dates,
         "financial_figures": req.financial_figures,
         "created_at": now,
+        "folder_id": folder_id,
     }
     await db.vault_documents.insert_one(doc)
     return VaultDocumentResponse(**{**doc, "id": doc_id})
 
 
 @api_router.get("/vault/documents", response_model=List[VaultDocumentResponse])
-async def vault_list(current_user=Depends(get_current_user)):
+async def vault_list(folder_id: Optional[str] = None, current_user=Depends(get_current_user)):
     user_id = str(current_user["_id"])
-    docs = await db.vault_documents.find({"user_id": user_id}).sort("created_at", -1).to_list(200)
+    query: Dict[str, Any] = {"user_id": user_id}
+    if folder_id == "unfiled":
+        query["$or"] = [{"folder_id": {"$exists": False}}, {"folder_id": None}]
+    elif folder_id:
+        query["folder_id"] = folder_id
+    docs = await db.vault_documents.find(query).sort("created_at", -1).to_list(500)
     return [VaultDocumentResponse(**{**d, "id": str(d["_id"])}) for d in docs]
 
 
@@ -853,6 +1074,111 @@ async def vault_rename(doc_id: str, req: VaultRenameRequest, current_user=Depend
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Document not found")
+    return {"success": True}
+
+
+@api_router.patch("/vault/documents/{doc_id}/move")
+async def vault_move(doc_id: str, req: VaultMoveRequest, current_user=Depends(get_current_user)):
+    """Move a vault document into a folder (or unfile it with folder_id=null)."""
+    user_id = str(current_user["_id"])
+    if req.folder_id:
+        folder = await db.vault_folders.find_one({"_id": req.folder_id, "user_id": user_id})
+        if not folder:
+            raise HTTPException(status_code=400, detail="Invalid folder")
+    result = await db.vault_documents.update_one(
+        {"_id": doc_id, "user_id": user_id},
+        {"$set": {"folder_id": req.folder_id}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"success": True, "folder_id": req.folder_id}
+
+
+# ─── VAULT FOLDER ROUTES ─────────────────────────────────────────────────────
+@api_router.get("/vault/folders", response_model=List[FolderResponse])
+async def list_folders(current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    folders = await ensure_preset_folders(user_id)
+    # Compute document counts in one aggregation
+    pipeline = [
+        {"$match": {"user_id": user_id, "folder_id": {"$ne": None}}},
+        {"$group": {"_id": "$folder_id", "count": {"$sum": 1}}},
+    ]
+    counts_agg = await db.vault_documents.aggregate(pipeline).to_list(500)
+    counts = {c["_id"]: c["count"] for c in counts_agg}
+    return [
+        FolderResponse(
+            id=str(f["_id"]),
+            name=f["name"],
+            icon=f.get("icon", "folder"),
+            color=f.get("color", "#5AC8FA"),
+            is_preset=f.get("is_preset", False),
+            preset_key=f.get("preset_key"),
+            document_count=counts.get(str(f["_id"]), 0),
+            created_at=f.get("created_at", ""),
+        )
+        for f in folders
+    ]
+
+
+@api_router.post("/vault/folders", response_model=FolderResponse)
+async def create_folder(req: FolderCreateRequest, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Folder name is required")
+    folder_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    folder = {
+        "_id": folder_id,
+        "user_id": user_id,
+        "name": name,
+        "icon": req.icon or "folder",
+        "color": req.color or "#5AC8FA",
+        "is_preset": False,
+        "preset_key": None,
+        "created_at": now,
+    }
+    await db.vault_folders.insert_one(folder)
+    return FolderResponse(
+        id=folder_id, name=name, icon=folder["icon"], color=folder["color"],
+        is_preset=False, preset_key=None, document_count=0, created_at=now,
+    )
+
+
+@api_router.patch("/vault/folders/{folder_id}")
+async def update_folder(folder_id: str, req: FolderUpdateRequest, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    folder = await db.vault_folders.find_one({"_id": folder_id, "user_id": user_id})
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    update_fields: Dict[str, Any] = {}
+    if req.name is not None and req.name.strip():
+        update_fields["name"] = req.name.strip()
+    if req.icon is not None:
+        update_fields["icon"] = req.icon
+    if req.color is not None:
+        update_fields["color"] = req.color
+    if update_fields:
+        await db.vault_folders.update_one({"_id": folder_id}, {"$set": update_fields})
+    return {"success": True}
+
+
+@api_router.delete("/vault/folders/{folder_id}")
+async def delete_folder(folder_id: str, current_user=Depends(get_current_user)):
+    """Delete a folder. Documents inside become unfiled. Preset folders cannot be deleted."""
+    user_id = str(current_user["_id"])
+    folder = await db.vault_folders.find_one({"_id": folder_id, "user_id": user_id})
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    if folder.get("is_preset"):
+        raise HTTPException(status_code=400, detail="Preset folders cannot be deleted")
+    # Unfile all docs in this folder
+    await db.vault_documents.update_many(
+        {"user_id": user_id, "folder_id": folder_id},
+        {"$set": {"folder_id": None}}
+    )
+    await db.vault_folders.delete_one({"_id": folder_id})
     return {"success": True}
 
 
