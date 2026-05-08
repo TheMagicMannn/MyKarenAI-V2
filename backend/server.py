@@ -1,74 +1,578 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+from pydantic import BaseModel, EmailStr, Field
+from typing import List, Optional, Dict, Any
 import uuid
-from datetime import datetime
-
+from datetime import datetime, timezone, timedelta
+from jose import JWTError, jwt
+from passlib.context import CryptContext
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from bson import ObjectId
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# MongoDB
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ.get("DB_NAME", "mykaren_db")
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
 
-# Create the main app without a prefix
-app = FastAPI()
+# JWT / Auth
+JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
 
-# Create a router with the /api prefix
+# LLM
+EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
+
+# Password hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger(__name__)
+
+app = FastAPI(title="MyKaren API")
 api_router = APIRouter(prefix="/api")
 
-
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
-
-class StatusCheckCreate(BaseModel):
-    client_name: str
-
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
-
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
-app.include_router(api_router)
-
+# ─── CORS ─────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+
+# ─── HELPERS ──────────────────────────────────────────────────────────────────
+def hash_password(password: str) -> str:
+    return pwd_context.hash(password)
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    return pwd_context.verify(plain, hashed)
+
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def serialize_doc(doc: dict) -> dict:
+    """Convert ObjectId to string and remove _id."""
+    if doc is None:
+        return doc
+    result = {}
+    for k, v in doc.items():
+        if k == "_id":
+            result["id"] = str(v)
+        elif isinstance(v, ObjectId):
+            result[k] = str(v)
+        else:
+            result[k] = v
+    return result
+
+
+async def get_current_user(token: str = Depends(oauth2_scheme)):
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+    user = await db.users.find_one({"_id": ObjectId(user_id)})
+    if user is None:
+        raise credentials_exception
+    return user
+
+
+# ─── MODELS ───────────────────────────────────────────────────────────────────
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str
+    full_name: Optional[str] = None
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user_id: str
+    email: str
+    full_name: Optional[str]
+    subscription_tier: str
+
+
+class UserResponse(BaseModel):
+    id: str
+    email: str
+    full_name: Optional[str]
+    subscription_tier: str
+    letter_credits: int
+
+
+class LetterGenerateRequest(BaseModel):
+    category: str
+    form_data: Dict[str, Any]
+
+
+class LetterResponse(BaseModel):
+    id: str
+    category: str
+    title: str
+    letter_text: str
+    created_at: str
+    form_data: Dict[str, Any]
+
+
+class CustodyChatRequest(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+
+
+class CustodyChatResponse(BaseModel):
+    reply: str
+    session_id: str
+
+
+class SubscribeRequest(BaseModel):
+    plan: str  # "consumer" | "family" | "free"
+
+
+# ─── LETTER PROMPTS ───────────────────────────────────────────────────────────
+CATEGORY_PROMPTS = {
+    "flight": """You are an expert consumer rights advocate drafting a formal complaint letter on behalf of a passenger affected by a flight disruption. 
+
+Use the following legal frameworks as applicable:
+- EU Regulation EC 261/2004: Passengers on flights departing from EU airports, or arriving at EU airports on EU-based carriers, are entitled to compensation of €250 (flights ≤1,500km), €400 (flights 1,500-3,500km), or €600 (flights >3,500km) for cancellations or delays of 3+ hours, unless caused by extraordinary circumstances.
+- UK261 (UK version of EC261 post-Brexit): Same provisions apply for flights departing UK airports.
+- US DOT 14 CFR Part 250: Passengers denied boarding involuntarily on US domestic/international flights are entitled to compensation of 200% of one-way fare (max $775) for delays of 1-2 hours, or 400% (max $1,550) for delays over 2 hours.
+
+Draft a formal, firm but professional complaint letter addressed to the airline's customer relations department. The letter should:
+1. State the facts clearly (flight number, date, route, type of disruption)
+2. Cite the specific regulation(s) that entitle the passenger to compensation
+3. State the exact compensation amount demanded
+4. Set a 14-day deadline for response
+5. Mention potential escalation to aviation authority (CAA, FAA, or relevant body)
+6. Be signed by the passenger
+
+Include at the top: [Passenger Name], [Date], To: Customer Relations Team
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "landlord": """You are an expert tenant rights advocate drafting a formal complaint letter to a landlord or property management company.
+
+Reference the following legal frameworks:
+- Implied Warranty of Habitability: In all US states, landlords must maintain rental properties in a habitable condition. Failure to repair essential services (heating, plumbing, electrical, structural integrity) may constitute a breach.
+- California: Civil Code §1941-1942 — Tenant right to withhold rent or repair-and-deduct for uninhabitable conditions.
+- New York: Real Property Law §235-b — Warranty of habitability is non-waivable.
+- Texas: Property Code §92.056 — Landlord must repair within 7 days of written notice.
+- Florida: Statute §83.51 — Landlord must maintain premises in compliance with building, housing, and health codes.
+- UK: Landlord and Tenant Act 1985 s.11 — Landlord must keep structure and exterior in repair, and keep installations for water, gas, electricity, sanitation, and heating in working order.
+
+Draft a formal letter that:
+1. Describes the defect/issue clearly with dates it was first reported
+2. Cites the applicable state/national statute
+3. Demands repair within a specified timeline (7-14 days)
+4. States consequences if not remedied (rent withholding, local authority referral, legal action)
+5. Requests written confirmation of the repair schedule
+
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "product": """You are a consumer rights expert drafting a formal complaint letter regarding a faulty product.
+
+Reference the following legal frameworks:
+- Magnuson-Moss Warranty Act (US): Federal law governing written warranties on consumer products. Express warranties must be honored. Implied warranty of merchantability means a product must work for its intended purpose.
+- UK Consumer Rights Act 2015: Goods must be of satisfactory quality, fit for purpose, and as described. Consumer has right to repair, replacement, or full refund within 30 days (short-term right to reject); repair/replacement within 6 months.
+- Sale of Goods Act 1979 (UK): Goods must be of satisfactory quality and fit for purpose.
+- EU Consumer Sales Directive: 2-year guarantee period on all consumer goods in EU member states.
+
+Draft a formal letter that:
+1. Describes the product defect with purchase details
+2. Cites applicable consumer protection law
+3. Demands either: repair, replacement, or full refund (specify which)
+4. Sets a 14-day deadline
+5. States next steps (small claims court, trading standards, consumer protection agency)
+
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "work": """You are an employment law advocate drafting a formal grievance letter on behalf of an employee.
+
+Reference the following legal frameworks:
+- US: Title VII of the Civil Rights Act 1964 (discrimination based on race, color, religion, sex, national origin); ADA (disability discrimination); FLSA (Fair Labor Standards Act — unpaid wages, overtime); FMLA (Family and Medical Leave Act).
+- UK: Equality Act 2010 (protected characteristics); Employment Rights Act 1996 (unfair dismissal after 2 years' service); National Minimum Wage Act 1998; Working Time Regulations 1998.
+- EU: Equal Treatment Framework Directive 2000/78/EC.
+
+Draft a formal grievance/complaint letter that:
+1. States the nature of the employment issue clearly
+2. Provides dates and details of specific incidents
+3. Cites relevant employment legislation
+4. Requests specific remedies (back pay, reinstatement, written apology, investigation)
+5. Sets a 14-day deadline for response
+6. Mentions escalation to employment tribunal / EEOC / labor board if unresolved
+
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "insurance": """You are an insurance claims advocate drafting a formal appeal letter against an insurance denial.
+
+Reference the following legal frameworks:
+- US: Each state has an Insurance Commissioner overseeing bad faith insurance practices. Unfair Claims Settlement Practices Act (model legislation adopted in most US states).
+- California Insurance Code §790.03: Prohibits insurers from misrepresenting policy provisions, failing to acknowledge claims promptly, not attempting good-faith settlement.
+- UK: Financial Services and Markets Act 2000; FCA ICOBS rules (Insurance Conduct of Business); Financial Ombudsman Service (FOS) jurisdiction.
+- ACA (US): Health insurance appeals must be available under the Affordable Care Act for internal and external review.
+
+Draft a formal insurance appeal letter that:
+1. References the specific policy number and claim details
+2. Clearly states why the denial is incorrect
+3. Cites specific policy language or statute that supports the claim
+4. Requests reversal of the decision within 30 days
+5. States next steps (State Insurance Commissioner complaint, FOS referral, litigation)
+6. Requests the insurer to provide specific written justification for denial
+
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "banned": """You are a consumer rights advocate drafting a formal complaint letter on behalf of a consumer who has been wrongfully banned or excluded from a service.
+
+Reference the following legal frameworks:
+- US: Section 1981 of the Civil Rights Act of 1866 (race discrimination in contracts); Title II of the Civil Rights Act 1964 (public accommodations); ADA Title III (disability); various state consumer protection statutes.
+- UK: Equality Act 2010 (protected characteristics in provision of goods and services); Consumer Rights Act 2015.
+- EU: Directive 2000/43/EC (racial equality); Directive 2004/113/EC (equal treatment in goods and services).
+- GDPR/UK GDPR: Right to erasure, right to know basis for decisions affecting you.
+
+Draft a formal letter that:
+1. Describes the circumstances of the ban/exclusion
+2. Requests clear written explanation of the reason for ban
+3. Cites applicable anti-discrimination law if relevant
+4. Challenges any automated/unfair decision-making process
+5. Demands reinstatement or full account restoration within 14 days
+6. States intent to escalate to relevant regulatory body or pursue legal action
+
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "custody": """You are a family law specialist helping a parent understand their custody rights. This is a Q&A chat — respond helpfully, citing common custody law principles.
+
+Important areas to cover:
+- Child's best interests standard (universal principle)
+- Parenting time / visitation rights
+- Modification of custody orders
+- Relocation with children
+- Child support obligations
+- Violation of custody orders and remedies
+- Emergency custody modifications
+- Grandparent visitation rights
+
+Always be empathetic, clear, and practical. Suggest consulting a family law attorney for specific legal advice.
+End responses with: "Note: MyKaren is a self-help tool, not a law firm. This is not legal advice."
+""",
+    "other": """You are a consumer rights expert drafting a formal complaint letter for a general dispute.
+
+Reference applicable frameworks:
+- US: FTC Act Section 5 (unfair or deceptive acts); State consumer protection statutes (UDAP laws); Small Claims Court as accessible remedy.
+- UK: Consumer Rights Act 2015; Consumer Protection from Unfair Trading Regulations 2008; Alternative Dispute Resolution (ADR) schemes.
+- EU: EU Consumer Protection Laws; Alternative Dispute Resolution Directive.
+
+Draft a formal complaint letter that:
+1. States the dispute clearly with all relevant facts and dates
+2. Cites applicable consumer protection law
+3. States specific remedy requested (refund, repair, apology, compensation)
+4. Sets a 14-day deadline for resolution
+5. States next steps (small claims court, ombudsman, regulatory body)
+
+End with: "MyKaren is a self-help tool, not a law firm. This is not legal advice."
+"""
+}
+
+CATEGORY_TITLES = {
+    "flight": "Flight Disruption Compensation Letter",
+    "landlord": "Tenant Complaint & Repair Demand Letter",
+    "product": "Faulty Product Complaint Letter",
+    "work": "Employment Grievance Letter",
+    "insurance": "Insurance Denial Appeal Letter",
+    "banned": "Service Exclusion Complaint Letter",
+    "custody": "Family Law Inquiry Response",
+    "other": "Consumer Complaint Letter",
+}
+
+PREMIUM_CATEGORIES = {"insurance", "banned", "custody"}
+
+
+# ─── AUTH ROUTES ──────────────────────────────────────────────────────────────
+@api_router.post("/auth/register", response_model=TokenResponse)
+async def register(req: RegisterRequest):
+    existing = await db.users.find_one({"email": req.email})
+    if existing:
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    hashed = hash_password(req.password)
+    user_doc = {
+        "_id": ObjectId(),
+        "email": req.email,
+        "full_name": req.full_name or "",
+        "hashed_password": hashed,
+        "subscription_tier": "free",
+        "subscription_expires_at": None,
+        "letter_credits": 1,  # 1 free letter on signup
+        "has_used_free_trial": False,
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.users.insert_one(user_doc)
+    token = create_access_token({"sub": str(user_doc["_id"])})
+    return TokenResponse(
+        access_token=token,
+        user_id=str(user_doc["_id"]),
+        email=req.email,
+        full_name=req.full_name or "",
+        subscription_tier="free",
+    )
+
+
+@api_router.post("/auth/login", response_model=TokenResponse)
+async def login(form_data: OAuth2PasswordRequestForm = Depends()):
+    user = await db.users.find_one({"email": form_data.username})
+    if not user or not verify_password(form_data.password, user["hashed_password"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token({"sub": str(user["_id"])})
+    return TokenResponse(
+        access_token=token,
+        user_id=str(user["_id"]),
+        email=user["email"],
+        full_name=user.get("full_name", ""),
+        subscription_tier=user.get("subscription_tier", "free"),
+    )
+
+
+@api_router.post("/auth/login-json", response_model=TokenResponse)
+async def login_json(req: LoginRequest):
+    user = await db.users.find_one({"email": req.email})
+    if not user or not verify_password(req.password, user["hashed_password"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token({"sub": str(user["_id"])})
+    return TokenResponse(
+        access_token=token,
+        user_id=str(user["_id"]),
+        email=user["email"],
+        full_name=user.get("full_name", ""),
+        subscription_tier=user.get("subscription_tier", "free"),
+    )
+
+
+@api_router.get("/auth/me", response_model=UserResponse)
+async def get_me(current_user=Depends(get_current_user)):
+    return UserResponse(
+        id=str(current_user["_id"]),
+        email=current_user["email"],
+        full_name=current_user.get("full_name", ""),
+        subscription_tier=current_user.get("subscription_tier", "free"),
+        letter_credits=current_user.get("letter_credits", 0),
+    )
+
+
+# ─── LETTER ROUTES ────────────────────────────────────────────────────────────
+@api_router.post("/letters/generate", response_model=LetterResponse)
+async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    subscription_tier = current_user.get("subscription_tier", "free")
+    letter_credits = current_user.get("letter_credits", 0)
+
+    # Check access
+    if req.category in PREMIUM_CATEGORIES and subscription_tier == "free" and letter_credits <= 0:
+        raise HTTPException(
+            status_code=402,
+            detail="Premium subscription required for this category",
+        )
+    if req.category not in PREMIUM_CATEGORIES and subscription_tier == "free":
+        if current_user.get("has_used_free_trial") and letter_credits <= 0:
+            raise HTTPException(
+                status_code=402,
+                detail="Letter credit required. Please upgrade your plan.",
+            )
+
+    system_prompt = CATEGORY_PROMPTS.get(req.category, CATEGORY_PROMPTS["other"])
+
+    # Build user message from form data
+    form_lines = []
+    for key, value in req.form_data.items():
+        if value:
+            label = key.replace("_", " ").title()
+            form_lines.append(f"{label}: {value}")
+    form_text = "\n".join(form_lines)
+
+    user_message_text = f"""Please draft a complete, formal complaint letter using the following details:
+
+{form_text}
+
+The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send."""
+
+    try:
+        session_id = f"letter-{user_id}-{uuid.uuid4()}"
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=session_id,
+            system_message=system_prompt,
+        ).with_model("openai", "gpt-4o-mini")
+
+        response = await chat.send_message(UserMessage(text=user_message_text))
+        letter_text = response
+
+    except Exception as e:
+        logger.error(f"LLM error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate letter. Please try again.")
+
+    # Decrement credit or mark trial used
+    if req.category not in PREMIUM_CATEGORIES and subscription_tier == "free":
+        await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": {"has_used_free_trial": True}},
+        )
+    if letter_credits > 0 and subscription_tier == "free":
+        await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$inc": {"letter_credits": -1}},
+        )
+
+    # Save letter
+    letter_id = str(uuid.uuid4())
+    letter_doc = {
+        "_id": letter_id,
+        "user_id": user_id,
+        "category": req.category,
+        "title": CATEGORY_TITLES.get(req.category, "Complaint Letter"),
+        "letter_text": letter_text,
+        "form_data": req.form_data,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.letters.insert_one(letter_doc)
+
+    return LetterResponse(
+        id=letter_id,
+        category=req.category,
+        title=CATEGORY_TITLES.get(req.category, "Complaint Letter"),
+        letter_text=letter_text,
+        created_at=letter_doc["created_at"],
+        form_data=req.form_data,
+    )
+
+
+@api_router.get("/letters/history", response_model=List[LetterResponse])
+async def get_history(current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    letters = await db.letters.find({"user_id": user_id}).sort("created_at", -1).to_list(100)
+    result = []
+    for l in letters:
+        result.append(LetterResponse(
+            id=str(l["_id"]),
+            category=l["category"],
+            title=l.get("title", "Complaint Letter"),
+            letter_text=l["letter_text"],
+            created_at=l["created_at"],
+            form_data=l.get("form_data", {}),
+        ))
+    return result
+
+
+@api_router.get("/letters/{letter_id}", response_model=LetterResponse)
+async def get_letter(letter_id: str, current_user=Depends(get_current_user)):
+    letter = await db.letters.find_one({"_id": letter_id, "user_id": str(current_user["_id"])})
+    if not letter:
+        raise HTTPException(status_code=404, detail="Letter not found")
+    return LetterResponse(
+        id=str(letter["_id"]),
+        category=letter["category"],
+        title=letter.get("title", "Complaint Letter"),
+        letter_text=letter["letter_text"],
+        created_at=letter["created_at"],
+        form_data=letter.get("form_data", {}),
+    )
+
+
+# ─── CUSTODY CHAT ─────────────────────────────────────────────────────────────
+@api_router.post("/custody/chat", response_model=CustodyChatResponse)
+async def custody_chat(req: CustodyChatRequest, current_user=Depends(get_current_user)):
+    subscription_tier = current_user.get("subscription_tier", "free")
+    if subscription_tier not in ("family", "consumer"):
+        raise HTTPException(status_code=402, detail="Family Plan required for Custody Copilot")
+
+    session_id = req.session_id or f"custody-{current_user['_id']}-{uuid.uuid4()}"
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=session_id,
+            system_message=CATEGORY_PROMPTS["custody"],
+        ).with_model("openai", "gpt-4o-mini")
+
+        response = await chat.send_message(UserMessage(text=req.message))
+
+        return CustodyChatResponse(reply=response, session_id=session_id)
+
+    except Exception as e:
+        logger.error(f"Custody chat error: {e}")
+        raise HTTPException(status_code=500, detail="Chat service unavailable. Please try again.")
+
+
+# ─── SUBSCRIPTION (MOCK) ──────────────────────────────────────────────────────
+@api_router.post("/subscription/update")
+async def update_subscription(req: SubscribeRequest, current_user=Depends(get_current_user)):
+    valid_plans = {"free", "consumer", "family"}
+    if req.plan not in valid_plans:
+        raise HTTPException(status_code=400, detail="Invalid plan")
+
+    expires_at = None
+    credits = current_user.get("letter_credits", 0)
+    if req.plan in ("consumer", "family"):
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+
+    await db.users.update_one(
+        {"_id": current_user["_id"]},
+        {
+            "$set": {
+                "subscription_tier": req.plan,
+                "subscription_expires_at": expires_at,
+                "letter_credits": credits,
+            }
+        },
+    )
+    return {"success": True, "subscription_tier": req.plan}
+
+
+@api_router.post("/credits/add")
+async def add_credits(current_user=Depends(get_current_user)):
+    """Mock add 5 letter credits (simulates in-app purchase)."""
+    await db.users.update_one(
+        {"_id": current_user["_id"]},
+        {"$inc": {"letter_credits": 5}},
+    )
+    updated = await db.users.find_one({"_id": current_user["_id"]})
+    return {"success": True, "letter_credits": updated.get("letter_credits", 5)}
+
+
+# ─── HEALTH ───────────────────────────────────────────────────────────────────
+@api_router.get("/")
+async def root():
+    return {"message": "MyKaren API running"}
+
+
+app.include_router(api_router)
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
