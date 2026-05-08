@@ -65,7 +65,7 @@ export default function HistoryScreen() {
         <View style={styles.logoIcon}>
           <Ionicons name="document-text" size={18} color={COLORS.primary} />
         </View>
-        <Text style={styles.headerTitle}>Letter History</Text>
+        <Text style={styles.headerTitle}>Activity</Text>
       </View>
 
       {isLoading ? (

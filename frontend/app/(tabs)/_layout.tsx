@@ -28,9 +28,16 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="vault"
+        options={{
+          title: 'My Vault',
+          tabBarIcon: ({ color, size }) => <Ionicons name="folder" size={size} color={color} />,
+        }}
+      />
+      <Tabs.Screen
         name="history"
         options={{
-          title: 'History',
+          title: 'Activity',
           tabBarIcon: ({ color, size }) => <Ionicons name="document-text" size={size} color={color} />,
         }}
       />

@@ -4,6 +4,9 @@ from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import json as json_module
+import base64
+import io
 from pathlib import Path
 from pydantic import BaseModel, EmailStr, Field
 from typing import List, Optional, Dict, Any
@@ -422,6 +425,26 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
 
 The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send."""
 
+    # Inject user's personal info as sender details
+    personal_info = current_user.get("personal_info", {})
+    full_name = personal_info.get("full_name") or current_user.get("full_name") or req.form_data.get("your_name") or req.form_data.get("tenant_name") or req.form_data.get("passenger_names") or ""
+    if personal_info or full_name:
+        sender_parts = list(filter(None, [
+            full_name,
+            personal_info.get("address_line_1", ""),
+            personal_info.get("address_line_2", ""),
+            ", ".join(filter(None, [
+                personal_info.get("city", ""),
+                personal_info.get("state", ""),
+                personal_info.get("postcode", ""),
+            ])),
+            personal_info.get("country", ""),
+            f"Tel: {personal_info['phone']}" if personal_info.get("phone") else "",
+            f"Email: {current_user['email']}",
+        ]))
+        if sender_parts:
+            user_message_text = f"SENDER DETAILS (use in letter header):\n" + "\n".join(sender_parts) + "\n\n" + user_message_text
+
     # If scanned document context provided, enrich the prompt
     doc_context = req.form_data.get('document_context', '').strip()
     if doc_context:
@@ -576,7 +599,308 @@ async def add_credits(current_user=Depends(get_current_user)):
     return {"success": True, "letter_credits": updated.get("letter_credits", 5)}
 
 
-# ─── DOCUMENT EXTRACTION (OCR via GPT-4o Vision) ─────────────────────────────
+# ─── FILE TEXT EXTRACTION HELPERS ────────────────────────────────────────────
+def extract_text_from_pdf(data: bytes) -> str:
+    try:
+        import PyPDF2
+        reader = PyPDF2.PdfReader(io.BytesIO(data))
+        pages = []
+        for i, page in enumerate(reader.pages):
+            if i >= 50:  # Max 50 pages
+                break
+            t = page.extract_text()
+            if t:
+                pages.append(t)
+        return "\n\n".join(pages)[:15000]
+    except Exception as e:
+        logger.warning(f"PDF extraction error: {e}")
+        return ""
+
+
+def extract_text_from_docx(data: bytes) -> str:
+    try:
+        from docx import Document
+        doc = Document(io.BytesIO(data))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        # Also extract table data
+        for table in doc.tables:
+            for row in table.rows:
+                row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                if row_text:
+                    paragraphs.append(row_text)
+        return "\n".join(paragraphs)[:15000]
+    except Exception as e:
+        logger.warning(f"DOCX extraction error: {e}")
+        return ""
+
+
+def extract_text_from_xlsx(data: bytes) -> str:
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        lines = []
+        for sheet_name in wb.sheetnames[:5]:  # Max 5 sheets
+            ws = wb[sheet_name]
+            lines.append(f"=== Sheet: {sheet_name} ===")
+            for row in ws.iter_rows(values_only=True):
+                row_text = " | ".join(str(v) for v in row if v is not None)
+                if row_text.strip():
+                    lines.append(row_text)
+        return "\n".join(lines)[:10000]
+    except Exception as e:
+        logger.warning(f"XLSX extraction error: {e}")
+        return ""
+
+
+async def analyze_text_with_llm(text: str, document_type: str, user_id: str) -> dict:
+    """Send extracted text to GPT-4o-mini for structured analysis."""
+    session_id = f"analyze-{user_id}-{uuid.uuid4()}"
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message=DOCUMENT_EXTRACT_PROMPT,
+    ).with_model("openai", "gpt-4o-mini")
+
+    response = await chat.send_message(
+        UserMessage(
+            text=f"Analyse this document text and return the JSON. Document hint: {document_type}\n\n{text[:10000]}",
+        )
+    )
+    clean = response.strip()
+    if clean.startswith("```"):
+        clean = clean.split("```")[1]
+        if clean.startswith("json"):
+            clean = clean[4:]
+        clean = clean.strip()
+    return json_module.loads(clean)
+
+
+# ─── VAULT MODELS ─────────────────────────────────────────────────────────────
+class VaultSaveRequest(BaseModel):
+    name: str
+    document_type: str
+    original_filename: Optional[str] = ""
+    file_type: str = "image"  # image | pdf | docx | xlsx
+    summary: str = ""
+    extracted_text: str = ""
+    key_clauses: List[str] = []
+    parties: List[str] = []
+    important_dates: List[str] = []
+    financial_figures: List[str] = []
+
+
+class VaultAnalyzeRequest(BaseModel):
+    file_base64: str
+    file_type: str  # image | pdf | docx | xlsx
+    original_filename: Optional[str] = ""
+    document_type: Optional[str] = "other"
+
+
+class VaultDocumentResponse(BaseModel):
+    id: str
+    name: str
+    document_type: str
+    original_filename: str
+    file_type: str
+    summary: str
+    extracted_text: str
+    key_clauses: List[str]
+    parties: List[str]
+    important_dates: List[str]
+    financial_figures: List[str]
+    created_at: str
+
+
+class VaultRenameRequest(BaseModel):
+    name: str
+
+
+class UserProfileRequest(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    address_line_1: Optional[str] = None
+    address_line_2: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    postcode: Optional[str] = None
+    country: Optional[str] = None
+
+
+# ─── VAULT ROUTES ─────────────────────────────────────────────────────────────
+@api_router.post("/vault/analyze")
+async def vault_analyze(req: VaultAnalyzeRequest, current_user=Depends(get_current_user)):
+    """Analyze a file (image or document) and return structured extraction."""
+    if not req.file_base64:
+        raise HTTPException(status_code=400, detail="file_base64 is required")
+
+    user_id = str(current_user["_id"])
+    try:
+        if req.file_type == "image":
+            session_id = f"vault-analyze-{user_id}-{uuid.uuid4()}"
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=session_id,
+                system_message=DOCUMENT_EXTRACT_PROMPT,
+            ).with_model("openai", "gpt-4o")
+            image_content = ImageContent(image_base64=req.file_base64)
+            response = await chat.send_message(
+                UserMessage(
+                    text="Extract all text and key information. Return only the JSON object.",
+                    file_contents=[image_content],
+                )
+            )
+            clean = response.strip()
+            if clean.startswith("```"):
+                clean = clean.split("```")[1]
+                if clean.startswith("json"):
+                    clean = clean[4:]
+                clean = clean.strip()
+            try:
+                result = json_module.loads(clean)
+            except json_module.JSONDecodeError:
+                result = {
+                    "document_type": req.document_type or "other",
+                    "extracted_text": clean,
+                    "key_clauses": [],
+                    "parties": [],
+                    "important_dates": [],
+                    "financial_figures": [],
+                    "summary": "Document text extracted.",
+                }
+        else:
+            # File-based extraction
+            data = base64.b64decode(req.file_base64)
+            if req.file_type == "pdf":
+                text = extract_text_from_pdf(data)
+            elif req.file_type == "docx":
+                text = extract_text_from_docx(data)
+            elif req.file_type == "xlsx":
+                text = extract_text_from_xlsx(data)
+            else:
+                raise HTTPException(status_code=400, detail=f"Unsupported file type: {req.file_type}")
+
+            if not text.strip():
+                raise HTTPException(status_code=422, detail="Could not extract text from this file. The file may be scanned or image-based. Please try scanning with the camera instead.")
+
+            result = await analyze_text_with_llm(text, req.document_type or "other", user_id)
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Vault analyze error: {e}")
+        raise HTTPException(status_code=500, detail="Analysis failed. Please ensure the file is not corrupted and try again.")
+
+
+@api_router.post("/vault/save", response_model=VaultDocumentResponse)
+async def vault_save(req: VaultSaveRequest, current_user=Depends(get_current_user)):
+    """Save an analyzed document to the user's vault."""
+    user_id = str(current_user["_id"])
+    doc_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    doc = {
+        "_id": doc_id,
+        "user_id": user_id,
+        "name": req.name.strip() or "Untitled Document",
+        "document_type": req.document_type,
+        "original_filename": req.original_filename or "",
+        "file_type": req.file_type,
+        "summary": req.summary,
+        "extracted_text": req.extracted_text,
+        "key_clauses": req.key_clauses,
+        "parties": req.parties,
+        "important_dates": req.important_dates,
+        "financial_figures": req.financial_figures,
+        "created_at": now,
+    }
+    await db.vault_documents.insert_one(doc)
+    return VaultDocumentResponse(**{**doc, "id": doc_id})
+
+
+@api_router.get("/vault/documents", response_model=List[VaultDocumentResponse])
+async def vault_list(current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    docs = await db.vault_documents.find({"user_id": user_id}).sort("created_at", -1).to_list(200)
+    return [VaultDocumentResponse(**{**d, "id": str(d["_id"])}) for d in docs]
+
+
+@api_router.get("/vault/documents/{doc_id}", response_model=VaultDocumentResponse)
+async def vault_get(doc_id: str, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    doc = await db.vault_documents.find_one({"_id": doc_id, "user_id": user_id})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return VaultDocumentResponse(**{**doc, "id": str(doc["_id"])})
+
+
+@api_router.delete("/vault/documents/{doc_id}")
+async def vault_delete(doc_id: str, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    result = await db.vault_documents.delete_one({"_id": doc_id, "user_id": user_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"success": True}
+
+
+@api_router.patch("/vault/documents/{doc_id}")
+async def vault_rename(doc_id: str, req: VaultRenameRequest, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    result = await db.vault_documents.update_one(
+        {"_id": doc_id, "user_id": user_id},
+        {"$set": {"name": req.name.strip()}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"success": True}
+
+
+# ─── USER PROFILE ROUTES ──────────────────────────────────────────────────────
+@api_router.get("/users/profile")
+async def get_profile(current_user=Depends(get_current_user)):
+    personal_info = current_user.get("personal_info", {})
+    return {
+        "id": str(current_user["_id"]),
+        "email": current_user["email"],
+        "full_name": current_user.get("full_name", ""),
+        "subscription_tier": current_user.get("subscription_tier", "free"),
+        "letter_credits": current_user.get("letter_credits", 0),
+        "personal_info": personal_info,
+    }
+
+
+@api_router.put("/users/profile")
+async def update_profile(req: UserProfileRequest, current_user=Depends(get_current_user)):
+    update_fields: Dict[str, Any] = {}
+    if req.full_name is not None:
+        update_fields["full_name"] = req.full_name.strip()
+    
+    personal_info = current_user.get("personal_info", {})
+    info_fields = ["phone", "address_line_1", "address_line_2", "city", "state", "postcode", "country"]
+    for field in info_fields:
+        val = getattr(req, field)
+        if val is not None:
+            personal_info[field] = val.strip()
+    
+    update_fields["personal_info"] = personal_info
+    
+    await db.users.update_one(
+        {"_id": current_user["_id"]},
+        {"$set": update_fields}
+    )
+    updated = await db.users.find_one({"_id": current_user["_id"]})
+    return {
+        "id": str(updated["_id"]),
+        "email": updated["email"],
+        "full_name": updated.get("full_name", ""),
+        "subscription_tier": updated.get("subscription_tier", "free"),
+        "letter_credits": updated.get("letter_credits", 0),
+        "personal_info": updated.get("personal_info", {}),
+    }
+
+
+
 class DocumentExtractRequest(BaseModel):
     image_base64: str
     image_type: str = "image/jpeg"

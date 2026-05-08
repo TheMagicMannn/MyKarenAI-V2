@@ -1,0 +1,433 @@
+import React, { useState } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, SafeAreaView,
+  ScrollView, TextInput, ActivityIndicator, Alert, Image, Platform,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '../src/api/client';
+import { useScannerStore } from '../src/store/scannerStore';
+import { COLORS } from '../src/constants';
+
+type Stage = 'pick' | 'preview' | 'processing' | 'results';
+
+const DOC_TYPE_OPTIONS = [
+  { value: 'lease_agreement', label: 'Lease Agreement' },
+  { value: 'custody_order', label: 'Custody Order' },
+  { value: 'insurance_policy', label: 'Insurance Policy' },
+  { value: 'employment_contract', label: 'Employment Contract' },
+  { value: 'receipt', label: 'Receipt / Invoice' },
+  { value: 'legal_notice', label: 'Legal Notice' },
+  { value: 'other', label: 'Other Document' },
+];
+
+const DOC_TYPE_COLORS: Record<string, string> = {
+  lease_agreement: '#0A84FF', custody_order: '#BF5AF2', insurance_policy: '#32D74B',
+  employment_contract: '#9898A0', receipt: '#FF9F0A', legal_notice: '#FF453A', other: '#5AC8FA',
+};
+
+export default function VaultUploadScreen() {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const setScanResult = useScannerStore((s) => s.setScanResult);
+
+  const [stage, setStage] = useState<Stage>('pick');
+  const [fileInfo, setFileInfo] = useState<{ uri: string; base64: string; type: string; name: string } | null>(null);
+  const [analysisResult, setAnalysisResult] = useState<any>(null);
+  const [docName, setDocName] = useState('');
+  const [selectedDocType, setSelectedDocType] = useState('other');
+  const [error, setError] = useState<string | null>(null);
+
+  const saveMutation = useMutation({
+    mutationFn: (data: any) => api.vaultSave(data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['vault'] });
+      Alert.alert('Saved to Vault ✓', `"${docName}" has been added to your Document Vault.`, [
+        { text: 'Great!', onPress: () => router.back() },
+      ]);
+    },
+    onError: (e: any) => Alert.alert('Save Failed', e.message || 'Please try again'),
+  });
+
+  async function pickCamera() {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') { Alert.alert('Permission Required', 'Camera access needed'); return; }
+    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 });
+    if (result.canceled) return;
+    await processImageAsset(result.assets[0].uri);
+  }
+
+  async function pickGallery() {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') { Alert.alert('Permission Required', 'Photo library access needed'); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
+    if (result.canceled) return;
+    await processImageAsset(result.assets[0].uri);
+  }
+
+  async function processImageAsset(uri: string) {
+    const manipResult = await ImageManipulator.manipulateAsync(
+      uri, [{ resize: { width: 1200 } }],
+      { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+    );
+    setFileInfo({ uri, base64: manipResult.base64!, type: 'image', name: 'Scanned Document' });
+    setStage('preview');
+  }
+
+  async function pickFile() {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: [
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/msword',
+          'application/vnd.ms-excel',
+        ],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+
+      const asset = result.assets[0];
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+
+      let fileType = 'other';
+      const mimeType = asset.mimeType || '';
+      const name = asset.name || '';
+      if (mimeType.includes('pdf') || name.endsWith('.pdf')) fileType = 'pdf';
+      else if (mimeType.includes('word') || name.endsWith('.docx') || name.endsWith('.doc')) fileType = 'docx';
+      else if (mimeType.includes('excel') || name.endsWith('.xlsx') || name.endsWith('.xls')) fileType = 'xlsx';
+
+      setFileInfo({ uri: asset.uri, base64, type: fileType, name: asset.name || 'Document' });
+      setDocName(asset.name?.replace(/\.[^.]+$/, '') || '');
+      setStage('preview');
+    } catch (e: any) {
+      Alert.alert('Error', 'Could not read the file. Please try again.');
+    }
+  }
+
+  async function analyzeFile() {
+    if (!fileInfo) return;
+    setStage('processing');
+    setError(null);
+    try {
+      const result = await api.vaultAnalyze(fileInfo.base64, fileInfo.type, fileInfo.name, selectedDocType);
+      setAnalysisResult(result);
+      if (!docName) {
+        const typeLabel = DOC_TYPE_OPTIONS.find((o) => o.value === result.document_type)?.label || 'Document';
+        setDocName(typeLabel);
+      }
+      setSelectedDocType(result.document_type || selectedDocType);
+      setStage('results');
+    } catch (e: any) {
+      setError(e.message || 'Analysis failed. Please try again with a clearer image or check the file format.');
+      setStage('preview');
+    }
+  }
+
+  function handleSaveToVault() {
+    if (!docName.trim()) {
+      Alert.alert('Name Required', 'Please give this document a name.');
+      return;
+    }
+    saveMutation.mutate({
+      name: docName.trim(),
+      document_type: analysisResult?.document_type || selectedDocType,
+      original_filename: fileInfo?.name || '',
+      file_type: fileInfo?.type || 'image',
+      summary: analysisResult?.summary || '',
+      extracted_text: analysisResult?.extracted_text || '',
+      key_clauses: analysisResult?.key_clauses || [],
+      parties: analysisResult?.parties || [],
+      important_dates: analysisResult?.important_dates || [],
+      financial_figures: analysisResult?.financial_figures || [],
+    });
+  }
+
+  function handleUseInLetter() {
+    if (!analysisResult) return;
+    setScanResult({ ...analysisResult, image_uri: fileInfo?.uri });
+    Alert.alert('Ready to Use', 'Select a complaint category on the Home screen to use this document in a letter.');
+    router.push('/(tabs)');
+  }
+
+  // ─── PICK STAGE ─────────────────────────────────────────────────────────────
+  if (stage === 'pick') {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.header}>
+          <TouchableOpacity testID="vault-upload-back" onPress={() => router.back()} style={styles.backBtn}>
+            <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Add to Vault</Text>
+          <View style={{ width: 36 }} />
+        </View>
+
+        <ScrollView contentContainerStyle={styles.pickContainer}>
+          <View style={styles.heroIcon}>
+            <Ionicons name="cloud-upload" size={48} color={COLORS.primary} />
+          </View>
+          <Text style={styles.pickTitle}>Add a Document</Text>
+          <Text style={styles.pickSubtitle}>Save legal documents to your vault for instant reuse in any complaint letter.</Text>
+
+          <Text style={styles.pickSectionLabel}>DOCUMENT TYPE</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.docTypePicker}>
+            {DOC_TYPE_OPTIONS.map((opt) => (
+              <TouchableOpacity
+                key={opt.value}
+                testID={`doc-type-${opt.value}`}
+                style={[styles.docTypePill, selectedDocType === opt.value && { backgroundColor: DOC_TYPE_COLORS[opt.value] + '44', borderColor: DOC_TYPE_COLORS[opt.value] }]}
+                onPress={() => setSelectedDocType(opt.value)}
+              >
+                <Text style={[styles.docTypePillText, selectedDocType === opt.value && { color: DOC_TYPE_COLORS[opt.value] }]}>
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          <Text style={styles.pickSectionLabel}>UPLOAD FROM</Text>
+
+          <TouchableOpacity testID="vault-camera-button" style={styles.sourceCard} onPress={pickCamera} activeOpacity={0.85}>
+            <View style={[styles.sourceIcon, { backgroundColor: 'rgba(123,47,247,0.15)' }]}>
+              <Ionicons name="camera" size={24} color={COLORS.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sourceTitle}>Camera Scan</Text>
+              <Text style={styles.sourceSub}>Take a photo of a physical document</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.textTertiary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity testID="vault-gallery-button" style={styles.sourceCard} onPress={pickGallery} activeOpacity={0.85}>
+            <View style={[styles.sourceIcon, { backgroundColor: 'rgba(10,132,255,0.15)' }]}>
+              <Ionicons name="images" size={24} color="#0A84FF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sourceTitle}>Photo Library</Text>
+              <Text style={styles.sourceSub}>Select an existing photo or screenshot</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.textTertiary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity testID="vault-file-button" style={styles.sourceCard} onPress={pickFile} activeOpacity={0.85}>
+            <View style={[styles.sourceIcon, { backgroundColor: 'rgba(255,69,58,0.15)' }]}>
+              <Ionicons name="document-text" size={24} color="#FF453A" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sourceTitle}>Upload File</Text>
+              <Text style={styles.sourceSub}>PDF, Word (.docx), or Excel (.xlsx)</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.textTertiary} />
+          </TouchableOpacity>
+
+          <View style={styles.privacyNote}>
+            <Ionicons name="shield-checkmark-outline" size={13} color={COLORS.success} />
+            <Text style={styles.privacyNoteText}>Files are analysed by AI and never stored as raw files on our servers.</Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  // ─── PREVIEW STAGE ──────────────────────────────────────────────────────────
+  if (stage === 'preview') {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => setStage('pick')} style={styles.backBtn}>
+            <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Review Document</Text>
+          <View style={{ width: 36 }} />
+        </View>
+        <ScrollView contentContainerStyle={styles.previewContainer}>
+          {fileInfo?.type === 'image' ? (
+            <Image source={{ uri: fileInfo.uri }} style={styles.previewImage} resizeMode="contain" />
+          ) : (
+            <View style={styles.filePreviewCard}>
+              <Ionicons name="document-text" size={56} color={COLORS.primary} />
+              <Text style={styles.filePreviewName}>{fileInfo?.name}</Text>
+              <Text style={styles.filePreviewType}>{fileInfo?.type?.toUpperCase()} File</Text>
+            </View>
+          )}
+          {error && (
+            <View style={styles.errorBox}>
+              <Ionicons name="warning-outline" size={16} color={COLORS.error} />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          )}
+          <TouchableOpacity testID="analyze-file-button" style={styles.primaryBtn} onPress={analyzeFile}>
+            <Ionicons name="scan" size={20} color="#fff" />
+            <Text style={styles.primaryBtnText}>Analyse with AI</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => setStage('pick')}>
+            <Text style={styles.secondaryBtnText}>Choose Different File</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  // ─── PROCESSING ─────────────────────────────────────────────────────────────
+  if (stage === 'processing') {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.processingContainer}>
+          <ActivityIndicator size="large" color={COLORS.primary} />
+          <Text style={styles.processingTitle}>Analysing Document...</Text>
+          <Text style={styles.processingSubtitle}>GPT-4o is extracting key clauses, dates, and provisions. Takes 5–20 seconds.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ─── RESULTS ────────────────────────────────────────────────────────────────
+  const typeColor = DOC_TYPE_COLORS[analysisResult?.document_type] || COLORS.primary;
+  const typeLabel = DOC_TYPE_OPTIONS.find((o) => o.value === analysisResult?.document_type)?.label || 'Document';
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => setStage('preview')} style={styles.backBtn}>
+          <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Analysis Complete</Text>
+        <View style={{ width: 36 }} />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.resultsContainer} showsVerticalScrollIndicator={false}>
+        <View style={[styles.resultTypeBadge, { borderColor: typeColor + '60' }]}>
+          <View style={[styles.typeDot, { backgroundColor: typeColor }]} />
+          <Text style={[styles.resultTypeText, { color: typeColor }]}>{typeLabel}</Text>
+        </View>
+
+        {analysisResult?.summary && (
+          <Text style={styles.resultSummary}>{analysisResult.summary}</Text>
+        )}
+
+        {analysisResult?.key_clauses?.length > 0 && (
+          <View style={styles.clausesCard}>
+            <Text style={styles.clausesTitle}>Key Clauses Extracted</Text>
+            {analysisResult.key_clauses.map((c: string, i: number) => (
+              <View key={i} style={styles.clauseRow}>
+                <View style={[styles.clauseNum, { backgroundColor: typeColor + '22' }]}>
+                  <Text style={[styles.clauseNumText, { color: typeColor }]}>{i + 1}</Text>
+                </View>
+                <Text style={styles.clauseText}>{c}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <View style={styles.nameCard}>
+          <Text style={styles.nameLabel}>DOCUMENT NAME</Text>
+          <TextInput
+            testID="vault-doc-name-input"
+            style={styles.nameInput}
+            value={docName}
+            onChangeText={setDocName}
+            placeholder="e.g. My Tenancy Agreement 2024"
+            placeholderTextColor={COLORS.textTertiary}
+            autoCorrect={false}
+          />
+        </View>
+
+        <TouchableOpacity
+          testID="save-to-vault-button"
+          style={[styles.primaryBtn, saveMutation.isPending && styles.btnDisabled]}
+          onPress={handleSaveToVault}
+          disabled={saveMutation.isPending}
+          activeOpacity={0.85}
+        >
+          {saveMutation.isPending
+            ? <ActivityIndicator color="#fff" />
+            : <><Ionicons name="cloud-upload" size={20} color="#fff" /><Text style={styles.primaryBtnText}>Save to Vault</Text></>
+          }
+        </TouchableOpacity>
+
+        <TouchableOpacity testID="use-in-letter-button" style={styles.secondaryBtnOutline} onPress={handleUseInLetter} activeOpacity={0.85}>
+          <Ionicons name="create-outline" size={18} color={COLORS.primary} />
+          <Text style={styles.secondaryBtnOutlineText}>Use in Letter Now</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.secondaryBtn} onPress={() => setStage('pick')}>
+          <Text style={styles.secondaryBtnText}>Scan Another Document</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  backBtn: { width: 36, height: 36, justifyContent: 'center' },
+  headerTitle: { fontSize: 17, fontWeight: '700', color: '#FFFFFF' },
+  // Pick
+  pickContainer: { padding: 20, paddingBottom: 40 },
+  heroIcon: { width: 88, height: 88, borderRadius: 22, backgroundColor: 'rgba(123,47,247,0.12)', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 16 },
+  pickTitle: { fontSize: 22, fontWeight: '700', color: '#FFFFFF', textAlign: 'center', marginBottom: 8 },
+  pickSubtitle: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 20, marginBottom: 24 },
+  pickSectionLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textTertiary, letterSpacing: 1, marginBottom: 8 },
+  docTypePicker: { marginBottom: 24 },
+  docTypePill: {
+    borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 20,
+    paddingHorizontal: 14, paddingVertical: 7, marginRight: 8,
+  },
+  docTypePillText: { fontSize: 13, color: COLORS.textSecondary, fontWeight: '600' },
+  sourceCard: {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+    backgroundColor: COLORS.bgSecondary, borderRadius: 14, padding: 16, marginBottom: 10,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  sourceIcon: { width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  sourceTitle: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', marginBottom: 2 },
+  sourceSub: { fontSize: 12, color: COLORS.textSecondary },
+  privacyNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, marginTop: 16, backgroundColor: 'rgba(50,215,75,0.07)', borderRadius: 10, padding: 12, borderWidth: 1, borderColor: 'rgba(50,215,75,0.2)' },
+  privacyNoteText: { flex: 1, fontSize: 12, color: COLORS.textSecondary, lineHeight: 17 },
+  // Preview
+  previewContainer: { padding: 16, alignItems: 'center' },
+  previewImage: { width: '100%', height: 360, borderRadius: 12, marginBottom: 16 },
+  filePreviewCard: { width: '100%', alignItems: 'center', backgroundColor: COLORS.bgSecondary, borderRadius: 12, padding: 32, marginBottom: 20, borderWidth: 1, borderColor: COLORS.border },
+  filePreviewName: { fontSize: 16, fontWeight: '600', color: '#FFFFFF', marginTop: 12, textAlign: 'center' },
+  filePreviewType: { fontSize: 12, color: COLORS.textSecondary, marginTop: 4 },
+  errorBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: 'rgba(255,69,58,0.1)', borderRadius: 10, padding: 12, borderWidth: 1, borderColor: 'rgba(255,69,58,0.3)', width: '100%', marginBottom: 16 },
+  errorText: { flex: 1, fontSize: 13, color: COLORS.error, lineHeight: 18 },
+  // Processing
+  processingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+  processingTitle: { fontSize: 20, fontWeight: '700', color: '#FFFFFF', marginTop: 20, marginBottom: 12 },
+  processingSubtitle: { fontSize: 14, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 22 },
+  // Results
+  resultsContainer: { padding: 16, paddingBottom: 40 },
+  resultTypeBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1.5, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, alignSelf: 'flex-start', marginBottom: 14 },
+  typeDot: { width: 8, height: 8, borderRadius: 4 },
+  resultTypeText: { fontSize: 13, fontWeight: '700' },
+  resultSummary: { fontSize: 14, color: COLORS.textSecondary, lineHeight: 22, marginBottom: 16 },
+  clausesCard: { backgroundColor: COLORS.bgSecondary, borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: COLORS.border },
+  clausesTitle: { fontSize: 12, fontWeight: '700', color: COLORS.textTertiary, letterSpacing: 0.5, marginBottom: 12, textTransform: 'uppercase' },
+  clauseRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
+  clauseNum: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: 1 },
+  clauseNumText: { fontSize: 11, fontWeight: '700' },
+  clauseText: { flex: 1, fontSize: 13, color: '#FFFFFF', lineHeight: 19 },
+  nameCard: { backgroundColor: COLORS.bgSecondary, borderRadius: 12, padding: 14, marginBottom: 20, borderWidth: 1, borderColor: COLORS.border },
+  nameLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textTertiary, letterSpacing: 0.5, marginBottom: 8 },
+  nameInput: { color: '#FFFFFF', fontSize: 15, borderBottomWidth: 1, borderBottomColor: COLORS.border, paddingBottom: 6 },
+  primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: COLORS.primary, borderRadius: 14, paddingVertical: 16, width: '100%', marginBottom: 10 },
+  btnDisabled: { opacity: 0.6 },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  secondaryBtnOutline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: COLORS.primary, borderRadius: 14, paddingVertical: 14, width: '100%', marginBottom: 10 },
+  secondaryBtnOutlineText: { color: COLORS.primary, fontSize: 15, fontWeight: '700' },
+  secondaryBtn: { paddingVertical: 14, alignItems: 'center', width: '100%' },
+  secondaryBtnText: { color: COLORS.textSecondary, fontSize: 14 },
+});

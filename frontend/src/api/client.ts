@@ -40,67 +40,98 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // ── Auth ──────────────────────────────────────────────────────────────────
   generateLetter: (category: string, formData: Record<string, string>) =>
     request<{
-      id: string;
-      category: string;
-      title: string;
-      letter_text: string;
-      created_at: string;
-      form_data: Record<string, string>;
-    }>('/api/letters/generate', {
-      method: 'POST',
-      body: JSON.stringify({ category, form_data: formData }),
-    }),
+      id: string; category: string; title: string;
+      letter_text: string; created_at: string; form_data: Record<string, string>;
+    }>('/api/letters/generate', { method: 'POST', body: JSON.stringify({ category, form_data: formData }) }),
 
   getHistory: () =>
-    request<Array<{
-      id: string;
-      category: string;
-      title: string;
-      letter_text: string;
-      created_at: string;
-      form_data: Record<string, string>;
-    }>>('/api/letters/history'),
+    request<Array<{ id: string; category: string; title: string; letter_text: string; created_at: string; form_data: Record<string, string>; }>>('/api/letters/history'),
 
   getLetter: (id: string) =>
-    request<{
-      id: string;
-      category: string;
-      title: string;
-      letter_text: string;
-      created_at: string;
-      form_data: Record<string, string>;
-    }>(`/api/letters/${id}`),
+    request<{ id: string; category: string; title: string; letter_text: string; created_at: string; form_data: Record<string, string>; }>(`/api/letters/${id}`),
 
   custodyChat: (message: string, sessionId?: string) =>
     request<{ reply: string; session_id: string }>('/api/custody/chat', {
-      method: 'POST',
-      body: JSON.stringify({ message, session_id: sessionId }),
+      method: 'POST', body: JSON.stringify({ message, session_id: sessionId }),
     }),
 
   updateSubscription: (plan: string) =>
     request<{ success: boolean; subscription_tier: string }>('/api/subscription/update', {
-      method: 'POST',
-      body: JSON.stringify({ plan }),
+      method: 'POST', body: JSON.stringify({ plan }),
     }),
 
   addCredits: () =>
-    request<{ success: boolean; letter_credits: number }>('/api/credits/add', {
-      method: 'POST',
-    }),
+    request<{ success: boolean; letter_credits: number }>('/api/credits/add', { method: 'POST' }),
 
   extractDocument: (image_base64: string, image_type: string, document_type: string) =>
     request<{
-      document_type: string;
-      extracted_text: string;
-      key_clauses: string[];
-      parties: string[];
-      important_dates: string[];
-      financial_figures: string[];
-      summary: string;
+      document_type: string; extracted_text: string; key_clauses: string[];
+      parties: string[]; important_dates: string[]; financial_figures: string[]; summary: string;
     }>('/api/documents/extract', {
-      method: 'POST',
-      body: JSON.stringify({ image_base64, image_type, document_type }),
+      method: 'POST', body: JSON.stringify({ image_base64, image_type, document_type }),
     }),
+
+  // ── Vault ─────────────────────────────────────────────────────────────────
+  vaultAnalyze: (file_base64: string, file_type: string, original_filename: string, document_type: string) =>
+    request<{
+      document_type: string; extracted_text: string; key_clauses: string[];
+      parties: string[]; important_dates: string[]; financial_figures: string[]; summary: string;
+    }>('/api/vault/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ file_base64, file_type, original_filename, document_type }),
+    }),
+
+  vaultSave: (data: {
+    name: string; document_type: string; original_filename: string; file_type: string;
+    summary: string; extracted_text: string; key_clauses: string[];
+    parties: string[]; important_dates: string[]; financial_figures: string[];
+  }) =>
+    request<{
+      id: string; name: string; document_type: string; original_filename: string;
+      file_type: string; summary: string; extracted_text: string; key_clauses: string[];
+      parties: string[]; important_dates: string[]; financial_figures: string[]; created_at: string;
+    }>('/api/vault/save', { method: 'POST', body: JSON.stringify(data) }),
+
+  getVaultDocuments: () =>
+    request<Array<{
+      id: string; name: string; document_type: string; original_filename: string;
+      file_type: string; summary: string; extracted_text: string; key_clauses: string[];
+      parties: string[]; important_dates: string[]; financial_figures: string[]; created_at: string;
+    }>>('/api/vault/documents'),
+
+  getVaultDocument: (id: string) =>
+    request<{
+      id: string; name: string; document_type: string; original_filename: string;
+      file_type: string; summary: string; extracted_text: string; key_clauses: string[];
+      parties: string[]; important_dates: string[]; financial_figures: string[]; created_at: string;
+    }>(`/api/vault/documents/${id}`),
+
+  deleteVaultDocument: (id: string) =>
+    request<{ success: boolean }>(`/api/vault/documents/${id}`, { method: 'DELETE' }),
+
+  renameVaultDocument: (id: string, name: string) =>
+    request<{ success: boolean }>(`/api/vault/documents/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ name }),
+    }),
+
+  // ── Profile ───────────────────────────────────────────────────────────────
+  getProfile: () =>
+    request<{
+      id: string; email: string; full_name: string; subscription_tier: string;
+      letter_credits: number;
+      personal_info: { phone?: string; address_line_1?: string; address_line_2?: string;
+        city?: string; state?: string; postcode?: string; country?: string; };
+    }>('/api/users/profile'),
+
+  updateProfile: (data: {
+    full_name?: string; phone?: string; address_line_1?: string; address_line_2?: string;
+    city?: string; state?: string; postcode?: string; country?: string;
+  }) =>
+    request<{
+      id: string; email: string; full_name: string; subscription_tier: string;
+      letter_credits: number; personal_info: Record<string, string>;
+    }>('/api/users/profile', { method: 'PUT', body: JSON.stringify(data) }),
 };

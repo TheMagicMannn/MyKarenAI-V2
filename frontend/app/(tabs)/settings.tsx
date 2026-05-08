@@ -106,6 +106,24 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </View>
 
+        <Text style={styles.sectionHeader}>ACCOUNT & PROFILE</Text>
+        <View style={styles.section}>
+          <SettingsRow
+            testId="account-personal-details-button"
+            icon="person-circle-outline"
+            label="Personal Details"
+            subtitle="Auto-fills the sender block of every letter"
+            onPress={() => router.push('/account')}
+          />
+          <SettingsRow
+            testId="my-vault-shortcut-button"
+            icon="folder-outline"
+            label="My Vault"
+            subtitle="Saved documents you can reuse in any letter"
+            onPress={() => router.push('/(tabs)/vault')}
+          />
+        </View>
+
         <Text style={styles.sectionHeader}>SUBSCRIPTION</Text>
         <View style={styles.section}>
           <SettingsRow

@@ -2,11 +2,13 @@ import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, SafeAreaView,
   ScrollView, ActivityIndicator, Alert, Image, Platform,
+  Modal, TextInput, KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
+import { useQueryClient } from '@tanstack/react-query';
 import { useScannerStore } from '../src/store/scannerStore';
 import { api } from '../src/api/client';
 import { COLORS, CATEGORY_LABELS } from '../src/constants';
@@ -37,11 +39,15 @@ export default function ScannerScreen() {
   const router = useRouter();
   const { category } = useLocalSearchParams<{ category?: string }>();
   const setScanResult = useScannerStore((s) => s.setScanResult);
+  const qc = useQueryClient();
 
   const [stage, setStage] = useState<Stage>('pick');
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saveModalVisible, setSaveModalVisible] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [savingToVault, setSavingToVault] = useState(false);
 
   async function requestPermissions(source: 'camera' | 'gallery') {
     if (source === 'camera') {
@@ -126,6 +132,51 @@ export default function ScannerScreen() {
       image_uri: imageUri || undefined,
     });
     router.back();
+  }
+
+  function openSaveToVault() {
+    if (!result) return;
+    // Pre-fill name from doc type label
+    const defaultName = DOC_TYPE_LABELS[result.document_type] || 'Scanned Document';
+    setSaveName(defaultName);
+    setSaveModalVisible(true);
+  }
+
+  async function confirmSaveToVault() {
+    if (!result) return;
+    if (!saveName.trim()) {
+      Alert.alert('Name Required', 'Please give this document a name.');
+      return;
+    }
+    setSavingToVault(true);
+    try {
+      await api.vaultSave({
+        name: saveName.trim(),
+        document_type: result.document_type || 'other',
+        original_filename: 'Scanned Document',
+        file_type: 'image',
+        summary: result.summary || '',
+        extracted_text: result.extracted_text || '',
+        key_clauses: result.key_clauses || [],
+        parties: result.parties || [],
+        important_dates: result.important_dates || [],
+        financial_figures: result.financial_figures || [],
+      });
+      qc.invalidateQueries({ queryKey: ['vault'] });
+      setSaveModalVisible(false);
+      Alert.alert(
+        'Saved to Vault ✓',
+        `"${saveName.trim()}" has been added to your Document Vault. You can reuse it in any future letter.`,
+        [
+          { text: 'Use in Letter Now', onPress: useDocument },
+          { text: 'Done', style: 'cancel', onPress: () => router.back() },
+        ]
+      );
+    } catch (e: any) {
+      Alert.alert('Save Failed', e.message || 'Could not save to vault. Please try again.');
+    } finally {
+      setSavingToVault(false);
+    }
   }
 
   function retake() {
@@ -356,20 +407,77 @@ export default function ScannerScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity
-          testID="use-document-button"
-          style={styles.primaryBtn}
-          onPress={useDocument}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
-          <Text style={styles.primaryBtnText}>Use This Document</Text>
-        </TouchableOpacity>
+        <View style={styles.ctaRow}>
+          <TouchableOpacity
+            testID="use-document-button"
+            style={[styles.primaryBtn, styles.ctaHalf]}
+            onPress={useDocument}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="create-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.primaryBtnText}>Use in Letter</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            testID="save-to-vault-from-scan-button"
+            style={[styles.outlineBtn, styles.ctaHalf]}
+            onPress={openSaveToVault}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="cloud-upload-outline" size={18} color={COLORS.primary} />
+            <Text style={styles.outlineBtnText}>Save to Vault</Text>
+          </TouchableOpacity>
+        </View>
 
         <TouchableOpacity testID="scanner-retake-button" style={styles.secondaryBtn} onPress={retake}>
           <Text style={styles.secondaryBtnText}>Scan Another Document</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* Save to Vault Modal */}
+      <Modal visible={saveModalVisible} transparent animationType="fade" onRequestClose={() => setSaveModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIcon}>
+              <Ionicons name="folder" size={28} color={COLORS.primary} />
+            </View>
+            <Text style={styles.modalTitle}>Save to Vault</Text>
+            <Text style={styles.modalSub}>
+              Give this document a name so you can easily find it later.
+            </Text>
+            <TextInput
+              testID="vault-save-name-input"
+              style={styles.modalInput}
+              value={saveName}
+              onChangeText={setSaveName}
+              autoFocus
+              placeholder="e.g. My Tenancy Agreement 2024"
+              placeholderTextColor={COLORS.textTertiary}
+              autoCorrect={false}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancel}
+                onPress={() => setSaveModalVisible(false)}
+                disabled={savingToVault}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="confirm-save-vault-button"
+                style={[styles.modalConfirm, savingToVault && { opacity: 0.6 }]}
+                onPress={confirmSaveToVault}
+                disabled={savingToVault}
+              >
+                {savingToVault
+                  ? <ActivityIndicator size="small" color="#fff" />
+                  : <Text style={styles.modalConfirmText}>Save</Text>
+                }
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -497,6 +605,34 @@ const styles = StyleSheet.create({
     width: '100%', marginBottom: 12,
   },
   primaryBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  outlineBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    borderWidth: 1.5, borderColor: COLORS.primary, borderRadius: 14, paddingVertical: 14,
+    width: '100%',
+  },
+  outlineBtnText: { color: COLORS.primary, fontSize: 15, fontWeight: '700' },
+  ctaRow: { flexDirection: 'row', gap: 10, marginBottom: 4 },
+  ctaHalf: { flex: 1, paddingVertical: 14, gap: 6, marginBottom: 0 },
   secondaryBtn: { paddingVertical: 14, alignItems: 'center', width: '100%' },
   secondaryBtnText: { color: COLORS.textSecondary, fontSize: 14 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', padding: 24 },
+  modalCard: { backgroundColor: COLORS.bgSecondary, borderRadius: 18, padding: 24, alignItems: 'center' },
+  modalIcon: {
+    width: 60, height: 60, borderRadius: 16,
+    backgroundColor: 'rgba(123,47,247,0.15)',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 12,
+  },
+  modalTitle: { fontSize: 20, fontWeight: '700', color: '#FFFFFF', marginBottom: 6 },
+  modalSub: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 19, marginBottom: 18 },
+  modalInput: {
+    width: '100%',
+    backgroundColor: COLORS.bg, borderRadius: 12,
+    borderWidth: 1, borderColor: COLORS.border,
+    paddingHorizontal: 14, paddingVertical: 13, color: '#FFFFFF', fontSize: 15, marginBottom: 16,
+  },
+  modalActions: { flexDirection: 'row', gap: 10, width: '100%' },
+  modalCancel: { flex: 1, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  modalCancelText: { color: COLORS.textSecondary, fontWeight: '600', fontSize: 14 },
+  modalConfirm: { flex: 1, backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  modalConfirmText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
 });
