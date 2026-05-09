@@ -608,6 +608,9 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
             is_default_fallback=retrieval["is_default_fallback"],
             lease_clauses_block=lease_clauses_block,
             has_lease=has_lease,
+            property_address=str(req.form_data.get("property_address", "") or ""),
+            landlord_name=str(req.form_data.get("landlord_name", "") or ""),
+            tenant_name=str(req.form_data.get("tenant_name", "") or full_name or ""),
             extra_instructions=extra_instructions,
         )
 
