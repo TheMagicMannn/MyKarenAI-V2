@@ -14,6 +14,7 @@ import { api } from '../src/api/client';
 import { useScannerStore } from '../src/store/scannerStore';
 import FolderPicker, { Folder } from '../src/components/FolderPicker';
 import { COLORS } from '../src/constants';
+import H from '../src/utils/haptics';
 
 type Stage = 'pick' | 'preview' | 'processing' | 'results';
 
@@ -45,6 +46,8 @@ export default function VaultUploadScreen() {
   const [error, setError] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<Folder | null>(null);
   const [folderPickerVisible, setFolderPickerVisible] = useState(false);
+  const [progressStep, setProgressStep] = useState<{ phase: 'reading' | 'uploading' | 'analyzing' | 'done' | 'saving' | 'saved'; pct: number; label: string }>({ phase: 'reading', pct: 0, label: '' });
+  const [fileSize, setFileSize] = useState<number>(0);
 
   // Suggest preset folder based on detected document_type
   const presetSuggestion = React.useMemo(() => {
@@ -59,13 +62,20 @@ export default function VaultUploadScreen() {
 
   const saveMutation = useMutation({
     mutationFn: (data: any) => api.vaultSave(data),
+    onMutate: () => {
+      setProgressStep({ phase: 'saving', pct: 75, label: 'Saving to your vault...' });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['vault'] });
-      Alert.alert('Saved to Vault ✓', `"${docName}" has been added to your Document Vault.`, [
-        { text: 'Great!', onPress: () => router.back() },
-      ]);
+      qc.invalidateQueries({ queryKey: ['folders'] });
+      setProgressStep({ phase: 'saved', pct: 100, label: 'Saved successfully!' });
+      H.success();
     },
-    onError: (e: any) => Alert.alert('Save Failed', e.message || 'Please try again'),
+    onError: (e: any) => {
+      H.error();
+      setProgressStep({ phase: 'analyzing', pct: 0, label: '' });
+      Alert.alert('Save Failed', e.message || 'Please try again');
+    },
   });
 
   async function pickCamera() {
@@ -94,6 +104,7 @@ export default function VaultUploadScreen() {
   }
 
   async function pickFile() {
+    H.tap();
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: [
@@ -108,6 +119,20 @@ export default function VaultUploadScreen() {
       if (result.canceled || !result.assets?.[0]) return;
 
       const asset = result.assets[0];
+      const sizeMB = (asset.size || 0) / (1024 * 1024);
+      setFileSize(asset.size || 0);
+
+      // Reject huge files early
+      if (sizeMB > 25) {
+        Alert.alert(
+          'File Too Large',
+          `This file is ${sizeMB.toFixed(1)} MB. Please pick a file under 25 MB or split it into smaller parts.`
+        );
+        return;
+      }
+
+      setStage('processing');
+      setProgressStep({ phase: 'reading', pct: 10, label: `Reading "${asset.name}"...` });
       const base64 = await FileSystem.readAsStringAsync(asset.uri, {
         encoding: FileSystem.EncodingType.Base64,
       });
@@ -121,27 +146,60 @@ export default function VaultUploadScreen() {
 
       setFileInfo({ uri: asset.uri, base64, type: fileType, name: asset.name || 'Document' });
       setDocName(asset.name?.replace(/\.[^.]+$/, '') || '');
+      setProgressStep({ phase: 'reading', pct: 30, label: 'File ready — review before analyzing' });
       setStage('preview');
     } catch (e: any) {
+      H.error();
       Alert.alert('Error', 'Could not read the file. Please try again.');
+      setStage('pick');
     }
   }
 
   async function analyzeFile() {
     if (!fileInfo) return;
+    H.press();
     setStage('processing');
     setError(null);
+    setProgressStep({ phase: 'uploading', pct: 30, label: 'Uploading to AI...' });
     try {
+      // Tick the progress bar while waiting on AI (no real upload progress with fetch JSON)
+      const tickInterval = setInterval(() => {
+        setProgressStep((prev) => {
+          if (prev.phase !== 'analyzing' && prev.phase !== 'uploading') return prev;
+          if (prev.phase === 'uploading' && prev.pct < 50) return { ...prev, pct: prev.pct + 5 };
+          if (prev.phase === 'analyzing' && prev.pct < 70) return { ...prev, pct: prev.pct + 2 };
+          return prev;
+        });
+      }, 600);
+
+      // After short delay flip to 'analyzing' for visual feedback
+      setTimeout(() => {
+        setProgressStep((p) => p.phase === 'uploading'
+          ? { phase: 'analyzing', pct: 55, label: 'GPT-4o reading document...' }
+          : p);
+      }, 1500);
+
       const result = await api.vaultAnalyze(fileInfo.base64, fileInfo.type, fileInfo.name, selectedDocType);
+      clearInterval(tickInterval);
+
+      setProgressStep({ phase: 'analyzing', pct: 90, label: 'Extracting key clauses...' });
       setAnalysisResult(result);
       if (!docName) {
         const typeLabel = DOC_TYPE_OPTIONS.find((o) => o.value === result.document_type)?.label || 'Document';
         setDocName(typeLabel);
       }
       setSelectedDocType(result.document_type || selectedDocType);
-      setStage('results');
+      H.success();
+      setProgressStep({ phase: 'done', pct: 100, label: 'Analysis complete!' });
+      // Brief pause to show success before flipping screens
+      setTimeout(() => setStage('results'), 600);
     } catch (e: any) {
-      setError(e.message || 'Analysis failed. Please try again with a clearer image or check the file format.');
+      H.error();
+      const msg = e?.message || 'Analysis failed.';
+      const isTooLarge = /too large|413|payload/i.test(msg);
+      setError(isTooLarge
+        ? 'This file is too large for AI analysis. Try a smaller file or split into parts.'
+        : msg + ' Please try again with a clearer image or check the file format.');
       setStage('preview');
     }
   }
@@ -156,6 +214,8 @@ export default function VaultUploadScreen() {
       setFolderPickerVisible(true);
       return;
     }
+    H.press();
+    setStage('processing'); // switch to processing screen so user sees saving + saved states
     saveMutation.mutate({
       name: docName.trim(),
       document_type: analysisResult?.document_type || selectedDocType,
@@ -298,12 +358,93 @@ export default function VaultUploadScreen() {
 
   // ─── PROCESSING ─────────────────────────────────────────────────────────────
   if (stage === 'processing') {
+    const steps: Array<{ key: string; label: string; min: number }> = [
+      { key: 'reading', label: 'Reading file', min: 0 },
+      { key: 'uploading', label: 'Uploading securely', min: 30 },
+      { key: 'analyzing', label: 'AI extracting clauses', min: 50 },
+      { key: 'done', label: 'Complete', min: 100 },
+    ];
+    const currentIdx = steps.findIndex((s) => s.key === progressStep.phase);
+    const isDone = progressStep.phase === 'done';
+    const isSaving = progressStep.phase === 'saving';
+    const isSaved = progressStep.phase === 'saved';
+    const sizeStr = fileSize > 0 ? ` · ${(fileSize / 1024 / 1024).toFixed(2)} MB` : '';
+
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.processingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.processingTitle}>Analysing Document...</Text>
-          <Text style={styles.processingSubtitle}>GPT-4o is extracting key clauses, dates, and provisions. Takes 5–20 seconds.</Text>
+          <View style={styles.processingIcon}>
+            {isSaved
+              ? <Ionicons name="checkmark-circle" size={68} color={COLORS.success} />
+              : isDone
+              ? <Ionicons name="sparkles" size={56} color={COLORS.primary} />
+              : <ActivityIndicator size="large" color={COLORS.primary} />}
+          </View>
+
+          <Text style={styles.processingTitle}>
+            {isSaved
+              ? 'Saved to Vault!'
+              : isSaving
+              ? 'Saving to your vault...'
+              : isDone
+              ? 'Analysis Complete!'
+              : progressStep.label || 'Working...'}
+          </Text>
+
+          {!isSaved && (
+            <Text style={styles.processingSubtitle}>
+              {fileInfo?.name || 'Document'}{sizeStr}
+            </Text>
+          )}
+
+          {/* Progress bar */}
+          {!isSaving && !isSaved && (
+            <View style={styles.progressOuter}>
+              <View style={[styles.progressInner, { width: `${progressStep.pct}%` }]} />
+            </View>
+          )}
+
+          {/* Step indicators */}
+          {!isSaving && !isSaved && (
+            <View style={styles.stepsRow}>
+              {steps.map((s, i) => {
+                const reached = currentIdx >= i;
+                const active = currentIdx === i;
+                return (
+                  <View key={s.key} style={styles.stepCol}>
+                    <View
+                      style={[
+                        styles.stepDot,
+                        reached && { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+                        active && { transform: [{ scale: 1.15 }] },
+                      ]}
+                    >
+                      {reached && i < currentIdx
+                        ? <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                        : active
+                        ? <View style={styles.stepDotInner} />
+                        : null}
+                    </View>
+                    <Text style={[styles.stepLabel, reached && { color: '#FFFFFF' }]} numberOfLines={1}>
+                      {s.label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {isSaved && (
+            <TouchableOpacity
+              testID="vault-saved-done-button"
+              style={[styles.primaryBtn, { marginTop: 18 }]}
+              onPress={() => router.back()}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="folder-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>Back to Vault</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </SafeAreaView>
     );
@@ -468,8 +609,28 @@ const styles = StyleSheet.create({
   errorText: { flex: 1, fontSize: 13, color: COLORS.error, lineHeight: 18 },
   // Processing
   processingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
-  processingTitle: { fontSize: 20, fontWeight: '700', color: '#FFFFFF', marginTop: 20, marginBottom: 12 },
-  processingSubtitle: { fontSize: 14, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 22 },
+  processingIcon: {
+    width: 100, height: 100, borderRadius: 28,
+    backgroundColor: 'rgba(123,47,247,0.15)',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 22,
+  },
+  processingTitle: { fontSize: 22, fontWeight: '700', color: '#FFFFFF', marginTop: 0, marginBottom: 8, textAlign: 'center' },
+  processingSubtitle: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 19, marginBottom: 22, paddingHorizontal: 12 },
+  progressOuter: {
+    width: '100%', height: 8, borderRadius: 4,
+    backgroundColor: COLORS.bgSecondary, overflow: 'hidden', marginBottom: 22,
+  },
+  progressInner: { height: '100%', backgroundColor: COLORS.primary, borderRadius: 4 },
+  stepsRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', paddingHorizontal: 4 },
+  stepCol: { alignItems: 'center', flex: 1 },
+  stepDot: {
+    width: 24, height: 24, borderRadius: 12,
+    borderWidth: 2, borderColor: COLORS.border,
+    backgroundColor: COLORS.bgSecondary,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 6,
+  },
+  stepDotInner: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFFFFF' },
+  stepLabel: { fontSize: 10, color: COLORS.textTertiary, fontWeight: '600', textAlign: 'center' },
   // Results
   resultsContainer: { padding: 16, paddingBottom: 40 },
   resultTypeBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1.5, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, alignSelf: 'flex-start', marginBottom: 14 },
