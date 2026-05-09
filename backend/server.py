@@ -1025,10 +1025,10 @@ async def revenuecat_webhook(payload: Dict[str, Any]):
     logger.info(f"RC webhook: type={event_type} user={rc_user_id}")
     # On CANCELLATION / EXPIRATION we should downgrade. On INITIAL_PURCHASE / RENEWAL → upgrade.
     if not rc_user_id:
-        return {"received": True}
+        return {"received": True, "event_type": event_type}
     user = await db.users.find_one({"rc_user_id": rc_user_id})
     if not user:
-        return {"received": True}
+        return {"received": True, "event_type": event_type}
     if event_type in ("CANCELLATION", "EXPIRATION"):
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"subscription_tier": "free"}})
     elif event_type in ("INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE"):
