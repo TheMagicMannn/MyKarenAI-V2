@@ -975,6 +975,105 @@ async def add_credits(current_user=Depends(get_current_user)):
     return {"success": True, "letter_credits": updated.get("letter_credits", 5)}
 
 
+# ─── BILLING (RevenueCat + Stripe) ───────────────────────────────────────────
+class RevenueCatSyncRequest(BaseModel):
+    rc_user_id: str
+    active_entitlements: List[str] = []
+    plan: str  # "consumer" | "family" | "free"
+
+
+@api_router.post("/billing/revenuecat/sync")
+async def sync_revenuecat(req: RevenueCatSyncRequest, current_user=Depends(get_current_user)):
+    """Called by the mobile app after a successful RevenueCat purchase / on app launch.
+    Syncs the active entitlements into the user's MongoDB record."""
+    valid_plans = {"free", "consumer", "family"}
+    plan = req.plan if req.plan in valid_plans else "free"
+
+    # Derive plan from entitlement names if explicit plan is wrong/missing
+    ent = [e.lower() for e in (req.active_entitlements or [])]
+    if "family" in ent or any("family" in e for e in ent):
+        plan = "family"
+    elif any("consumer" in e or "premium" in e or "pro" in e for e in ent):
+        plan = "consumer"
+    elif not ent:
+        plan = "free"
+
+    expires_at = None
+    if plan != "free":
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+
+    await db.users.update_one(
+        {"_id": current_user["_id"]},
+        {"$set": {
+            "subscription_tier": plan,
+            "subscription_expires_at": expires_at,
+            "rc_user_id": req.rc_user_id,
+            "rc_active_entitlements": req.active_entitlements,
+            "billing_provider": "revenuecat",
+        }},
+    )
+    logger.info(f"RC sync: user={current_user['_id']} plan={plan} ents={req.active_entitlements}")
+    return {"success": True, "subscription_tier": plan}
+
+
+@api_router.post("/billing/revenuecat/webhook")
+async def revenuecat_webhook(payload: Dict[str, Any]):
+    """RevenueCat → backend webhook. Currently logs only; use for renewals/cancellations.
+    Configure in RC dashboard: Project Settings → Integrations → Webhook → POST /api/billing/revenuecat/webhook."""
+    event_type = (payload.get("event") or {}).get("type", "unknown")
+    rc_user_id = (payload.get("event") or {}).get("app_user_id")
+    logger.info(f"RC webhook: type={event_type} user={rc_user_id}")
+    # On CANCELLATION / EXPIRATION we should downgrade. On INITIAL_PURCHASE / RENEWAL → upgrade.
+    if not rc_user_id:
+        return {"received": True}
+    user = await db.users.find_one({"rc_user_id": rc_user_id})
+    if not user:
+        return {"received": True}
+    if event_type in ("CANCELLATION", "EXPIRATION"):
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"subscription_tier": "free"}})
+    elif event_type in ("INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE"):
+        # Plan determined by product identifier in payload
+        product_id = (payload.get("event") or {}).get("product_id", "").lower()
+        plan = "family" if "family" in product_id else "consumer"
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+        await db.users.update_one(
+            {"_id": user["_id"]},
+            {"$set": {"subscription_tier": plan, "subscription_expires_at": expires_at}},
+        )
+    return {"received": True, "event_type": event_type}
+
+
+class StripeCheckoutRequest(BaseModel):
+    plan: str
+    currency: Optional[str] = "usd"
+
+
+@api_router.post("/billing/stripe/checkout-session")
+async def stripe_checkout_session(req: StripeCheckoutRequest, current_user=Depends(get_current_user)):
+    """DUMMY Stripe checkout endpoint. Returns mode='dummy' so the frontend falls back
+    to the mock subscription path. When the real Stripe key is configured (env STRIPE_SECRET_KEY),
+    swap in a real `stripe.checkout.Session.create(...)` call."""
+    stripe_key = os.environ.get("STRIPE_SECRET_KEY")
+    if not stripe_key:
+        # Dummy path — frontend will call /api/subscription/update
+        return {
+            "url": "dummy",
+            "session_id": f"dummy_{uuid.uuid4()}",
+            "mode": "dummy",
+        }
+    # Live Stripe path (placeholder — implement when STRIPE_SECRET_KEY is set)
+    raise HTTPException(status_code=501, detail="Live Stripe checkout not yet wired")
+
+
+@api_router.post("/billing/stripe/webhook")
+async def stripe_webhook(payload: Dict[str, Any]):
+    """DUMMY Stripe webhook. When real Stripe is configured, verify signature and handle
+    `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`."""
+    event_type = payload.get("type", "unknown")
+    logger.info(f"Stripe webhook: type={event_type}")
+    return {"received": True}
+
+
 # ─── FILE TEXT EXTRACTION HELPERS ────────────────────────────────────────────
 def extract_text_from_pdf(data: bytes) -> str:
     try:

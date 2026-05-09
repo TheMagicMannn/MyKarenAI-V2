@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, SafeAreaView,
   ScrollView, ActivityIndicator, Alert,
@@ -8,6 +8,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/api/client';
 import { COLORS } from '../src/constants';
+import { getOfferings, purchasePlan, restorePurchases, PurchasesEnv, Offering } from '../src/services/purchases';
+import H from '../src/utils/haptics';
 
 type Plan = {
   id: string;
@@ -58,23 +60,72 @@ export default function PaywallScreen() {
   const router = useRouter();
   const { user, refreshUser } = useAuth();
   const [loading, setLoading] = useState<string | null>(null);
+  const [offerings, setOfferings] = useState<Offering[]>([]);
+
+  // Load RC offerings (or fallback defaults) on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const o = await getOfferings();
+        if (!cancelled) setOfferings(o);
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   async function handleSubscribe(planId: string) {
     if (user?.subscription_tier === planId) {
       Alert.alert('Already Subscribed', `You are already on the ${planId === 'family' ? 'Family' : 'Consumer'} plan!`);
       return;
     }
+    H.press();
     setLoading(planId);
     try {
-      await api.updateSubscription(planId);
-      await refreshUser();
-      Alert.alert(
-        '🎉 Subscription Active!',
-        `Welcome to the ${planId === 'family' ? 'Family' : 'Consumer'} plan! You now have access to all features.`,
-        [{ text: 'Let\'s Go!', onPress: () => router.back() }]
-      );
+      // Find matching offering (RC has rcPackage, fallback offerings don't)
+      const offering = offerings.find((o) => o.plan === planId);
+      if (offering) {
+        const result = await purchasePlan(offering);
+        await refreshUser();
+        if (result.success) {
+          H.success();
+          if (result.via === 'revenuecat') {
+            Alert.alert('🎉 Purchase Successful!', 'Welcome aboard! Your subscription is now active.', [
+              { text: "Let's Go!", onPress: () => router.back() },
+            ]);
+          } else {
+            // Stripe stub already shows its own alert
+            router.back();
+          }
+        }
+      } else {
+        // Hard fallback to mock endpoint
+        await api.updateSubscription(planId);
+        await refreshUser();
+        H.success();
+        router.back();
+      }
     } catch (e: any) {
+      H.error();
       Alert.alert('Error', e.message || 'Failed to activate subscription');
+    } finally {
+      setLoading(null);
+    }
+  }
+
+  async function handleRestore() {
+    H.tap();
+    setLoading('restore');
+    try {
+      const restored = await restorePurchases();
+      await refreshUser();
+      if (restored) {
+        Alert.alert('Restored ✓', 'Your previous purchases have been restored.');
+      } else if (PurchasesEnv.rcAvailable) {
+        Alert.alert('No Purchases Found', "We couldn't find any prior subscriptions on this Apple ID / Google account.");
+      }
+    } catch (e: any) {
+      Alert.alert('Restore Failed', e.message || 'Could not restore purchases.');
     } finally {
       setLoading(null);
     }
@@ -187,9 +238,23 @@ export default function PaywallScreen() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity
+          testID="restore-purchases-button"
+          style={styles.restoreBtn}
+          onPress={handleRestore}
+          disabled={loading === 'restore'}
+          activeOpacity={0.7}
+        >
+          {loading === 'restore'
+            ? <ActivityIndicator color={COLORS.textSecondary} size="small" />
+            : <Text style={styles.restoreText}>Restore Purchases</Text>}
+        </TouchableOpacity>
+
         <Text style={styles.legal}>
-          Subscriptions auto-renew monthly. Cancel anytime in Settings.{'\n'}
-          MyKaren is a self-help tool, not a law firm. Not legal advice.
+          {PurchasesEnv.rcAvailable
+            ? 'Subscriptions auto-renew monthly via Apple/Google. Cancel anytime in your device subscription settings.'
+            : 'Test mode — payments via App Store / Google Play activate on your iOS / Android dev build.'}
+          {'\n'}MyKaren is a self-help tool, not a law firm. Not legal advice.
         </Text>
       </ScrollView>
     </SafeAreaView>
@@ -251,4 +316,6 @@ const styles = StyleSheet.create({
   },
   creditsBtnText: { color: COLORS.primary, fontSize: 15, fontWeight: '700' },
   legal: { textAlign: 'center', color: COLORS.textTertiary, fontSize: 11, lineHeight: 17 },
+  restoreBtn: { paddingVertical: 12, alignItems: 'center', marginBottom: 6 },
+  restoreText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '600', textDecorationLine: 'underline' },
 });

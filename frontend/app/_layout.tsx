@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { View, ActivityIndicator, Platform } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
+import { configurePurchases, identifyUser, logOutPurchases, PurchasesEnv } from '../src/services/purchases';
 
 const queryClient = new QueryClient();
 
@@ -22,12 +23,32 @@ function getInitialOnboardingFlag(): boolean | null {
 }
 
 function RootLayoutNav() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const segments = useSegments();
   const router = useRouter();
   const initialFlag = getInitialOnboardingFlag();
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState<boolean>(initialFlag ?? true);
   const [onboardingChecked, setOnboardingChecked] = useState<boolean>(initialFlag !== null);
+
+  // Configure RevenueCat once we have a logged-in user (native dev-builds only).
+  useEffect(() => {
+    if (!isAuthenticated || !user || !PurchasesEnv.rcAvailable) return;
+    (async () => {
+      try {
+        await configurePurchases(user.id);
+        await identifyUser(user.id);
+      } catch (e) {
+        console.warn('[Layout] Purchases configure failed', e);
+      }
+    })();
+  }, [isAuthenticated, user?.id]);
+
+  // Reset RC identity on logout
+  useEffect(() => {
+    if (!isAuthenticated) {
+      logOutPurchases().catch(() => {});
+    }
+  }, [isAuthenticated]);
 
   // On native, check SecureStore async (web is already resolved synchronously).
   useEffect(() => {

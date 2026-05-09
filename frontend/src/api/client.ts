@@ -116,6 +116,22 @@ export const api = {
   deleteCustodySession: (session_id: string) =>
     request<{ success: boolean }>(`/api/custody/sessions/${session_id}`, { method: 'DELETE' }),
 
+  // ── Billing (RevenueCat + Stripe stub) ────────────────────────────────────
+  syncRevenueCat: (data: { rc_user_id: string; active_entitlements: string[]; plan: string }) =>
+    request<{ success: boolean; subscription_tier: string }>('/api/billing/revenuecat/sync', {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
+  stripeCheckoutSession: (data: { plan: string; currency?: string }) =>
+    request<{ url: string; session_id: string; mode: 'live' | 'dummy' }>('/api/billing/stripe/checkout-session', {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
+  updateSubscription: (plan: string) =>
+    request<{ success: boolean; subscription_tier: string }>('/api/subscription/update', {
+      method: 'POST', body: JSON.stringify({ plan }),
+    }),
+
   custodyChat: (message: string, sessionId?: string) =>
     request<{ reply: string; session_id: string }>('/api/custody/chat', {
       method: 'POST', body: JSON.stringify({ message, session_id: sessionId }),
