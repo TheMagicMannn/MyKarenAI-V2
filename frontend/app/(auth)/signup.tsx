@@ -43,11 +43,14 @@ export default function SignupScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.logoRow}>
             <Image
-              source={require('../../assets/images/logo-full.png')}
+              source={require('../../assets/images/adaptive-icon.png')}
               style={styles.logoImage}
               resizeMode="contain"
             />
           </View>
+          <Text style={styles.brandText}>
+            My Karen <Text style={styles.brandAccent}>AI</Text>
+          </Text>
           <Text style={styles.tagline}>Get 1 free letter on sign up</Text>
 
           <View style={styles.card}>
@@ -158,6 +161,8 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', marginRight: 10,
   },
   appName: { fontSize: 28, fontWeight: '800', color: '#FFFFFF', letterSpacing: 2.5 },
+  brandText: { textAlign: 'center', fontSize: 32, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5, marginTop: -6, marginBottom: 4 },
+  brandAccent: { color: COLORS.primary },
   tagline: { textAlign: 'center', color: COLORS.success, fontSize: 14, marginBottom: 32 },
   card: {
     backgroundColor: COLORS.bgSecondary, borderRadius: 20,

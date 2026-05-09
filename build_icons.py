@@ -1,41 +1,92 @@
-"""Build all app icons / splash / favicon / auth-screen logo from the user-provided JPEG.
-The source JPEG has a checkerboard "transparent" background — we strip that to alpha=0.
+"""Build app icons / splash / favicon / auth-screen logo from the user-provided JPEG.
+
+Better approach: flood-fill from corners to detect ONLY the checkerboard background
+(connected to the image edges). This preserves foreground pixels even when they share
+colors with the checker (e.g. the white "MyKaren" text).
 """
 from PIL import Image, ImageFilter
 import numpy as np
+from collections import deque
 import os
 
 SRC = "/tmp/new_logo.jpeg"
 OUT = "/app/frontend/assets/images"
 os.makedirs(OUT, exist_ok=True)
 
-# 1. Load source and convert checkerboard bg -> transparent
+DARK_BG = (26, 26, 46)
+WHITE_BG = (255, 255, 255)
+
 im = Image.open(SRC).convert("RGB")
-arr = np.array(im)
+arr = np.array(im).astype(np.uint8)
 H, W, _ = arr.shape
-r, g, b = arr[:, :, 0].astype(int), arr[:, :, 1].astype(int), arr[:, :, 2].astype(int)
 
-# Checker squares: very light & near-grayscale (R≈G≈B, brightness > 195)
-gray = (np.abs(r - g) < 8) & (np.abs(g - b) < 8) & (np.abs(r - b) < 8)
+r = arr[:, :, 0].astype(int)
+g = arr[:, :, 1].astype(int)
+b = arr[:, :, 2].astype(int)
+
+# Pixel is "checker-colored": near grayscale and high brightness
+gray = (np.abs(r - g) < 12) & (np.abs(g - b) < 12) & (np.abs(r - b) < 12)
 brightness = (r + g + b) / 3
-checker_mask = gray & (brightness > 195)
+checker_color = (gray & (brightness > 190)).astype(np.uint8)
 
-alpha = np.where(checker_mask, 0, 255).astype(np.uint8)
+# BFS flood fill from all 4 borders. Only flood through checker_color pixels.
+visited = np.zeros((H, W), dtype=np.uint8)
+q = deque()
 
-# Smooth alpha edges
-alpha_img = Image.fromarray(alpha, mode="L").filter(ImageFilter.GaussianBlur(0.6))
-alpha = np.array(alpha_img)
+for x in range(W):
+    if checker_color[0, x]:
+        q.append((0, x)); visited[0, x] = 1
+    if checker_color[H-1, x]:
+        q.append((H-1, x)); visited[H-1, x] = 1
+for y in range(H):
+    if checker_color[y, 0]:
+        q.append((y, 0)); visited[y, 0] = 1
+    if checker_color[y, W-1]:
+        q.append((y, W-1)); visited[y, W-1] = 1
 
-rgba = np.dstack([arr, alpha])
-full_rgba = Image.fromarray(rgba, mode="RGBA")
+# 4-connected flood fill
+while q:
+    y, x = q.popleft()
+    for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        ny, nx = y + dy, x + dx
+        if 0 <= ny < H and 0 <= nx < W and not visited[ny, nx] and checker_color[ny, nx]:
+            visited[ny, nx] = 1
+            q.append((ny, nx))
 
-# 2. Build "icon-only" by cropping above the text. Detected: text starts ≈ y=600
-ICON_TOP, ICON_BOTTOM = 80, 590  # leave ~10px margin
-ICON_LEFT, ICON_RIGHT = 100, 720
-icon_only = full_rgba.crop((ICON_LEFT, ICON_TOP, ICON_RIGHT, ICON_BOTTOM))
+bg_mask = visited.astype(bool)  # True = checker bg, False = foreground
 
-# Pad icon to a square canvas (transparent) for app icon
-def pad_to_square(img, pad_ratio=0.08):
+# Slight erosion of bg_mask to avoid eating into anti-aliased foreground edges
+bg_mask_img = Image.fromarray((bg_mask * 255).astype(np.uint8), "L")
+eroded = bg_mask_img.filter(ImageFilter.MinFilter(3))  # erode 1px
+bg_mask_eroded = np.array(eroded) > 128
+
+
+def composite_on_bg(bg_rgb):
+    out = arr.copy()
+    out[bg_mask_eroded] = bg_rgb
+    return Image.fromarray(out, "RGB")
+
+
+def to_rgba_transparent():
+    alpha = np.where(bg_mask_eroded, 0, 255).astype(np.uint8)
+    rgba = np.dstack([arr, alpha]).astype(np.uint8)
+    return Image.fromarray(rgba, "RGBA")
+
+
+# Cropping
+ICON_BOX = (100, 80, 720, 590)
+
+
+def pad_square_rgb(img, bg_rgb, pad_ratio=0.06):
+    w, h = img.size
+    side = max(w, h)
+    canvas_side = int(side * (1 + 2 * pad_ratio))
+    canvas = Image.new("RGB", (canvas_side, canvas_side), bg_rgb)
+    canvas.paste(img, ((canvas_side - w) // 2, (canvas_side - h) // 2))
+    return canvas
+
+
+def pad_square_rgba(img, pad_ratio=0.08):
     w, h = img.size
     side = max(w, h)
     canvas_side = int(side * (1 + 2 * pad_ratio))
@@ -43,56 +94,39 @@ def pad_to_square(img, pad_ratio=0.08):
     canvas.paste(img, ((canvas_side - w) // 2, (canvas_side - h) // 2), img)
     return canvas
 
-icon_square = pad_to_square(icon_only, pad_ratio=0.05)
 
-# Helper to flatten transparent onto a solid bg color (for iOS app icon — iOS doesn't allow alpha)
-def flatten(img, bg=(255, 255, 255)):
-    bg_im = Image.new("RGB", img.size, bg)
-    bg_im.paste(img, mask=img.split()[-1])
-    return bg_im
+# 1. App icon (iOS) - opaque white
+icon_white = composite_on_bg(WHITE_BG).crop(ICON_BOX)
+icon_white_padded = pad_square_rgb(icon_white, WHITE_BG, pad_ratio=0.06)
+icon_white_padded.resize((1024, 1024), Image.LANCZOS).save(f"{OUT}/icon.png", "PNG")
 
-# 3. Save outputs
-# App icon (iOS) — must be opaque. White bg looks cleanest with our purple logo.
-icon_1024 = icon_square.resize((1024, 1024), Image.LANCZOS)
-flatten(icon_1024, (255, 255, 255)).save(f"{OUT}/icon.png", "PNG")
+# 2. Adaptive icon (Android) - transparent
+rgba_full = to_rgba_transparent()
+icon_only_rgba = rgba_full.crop(ICON_BOX)
+adaptive = pad_square_rgba(icon_only_rgba, pad_ratio=0.25)
+adaptive.resize((1024, 1024), Image.LANCZOS).save(f"{OUT}/adaptive-icon.png", "PNG")
 
-# Adaptive icon (Android) — keeps transparency, more padding (safe zone)
-adaptive_square = pad_to_square(icon_only, pad_ratio=0.25)
-adaptive_1024 = adaptive_square.resize((1024, 1024), Image.LANCZOS)
-adaptive_1024.save(f"{OUT}/adaptive-icon.png", "PNG")
-
-# Splash icon — keep full image with text (transparent)
-splash = full_rgba.copy()
-# Trim bordering full-transparent rows/cols to tighten
-def trim(img):
-    a = np.array(img)[:, :, 3]
-    ys, xs = np.where(a > 5)
-    if len(xs) == 0:
-        return img
-    return img.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
-
-splash_trimmed = trim(splash)
-# Pad to square
-splash_square = pad_to_square(splash_trimmed, pad_ratio=0.15)
+# 3. Splash icon - full logo on dark
+splash_dark = composite_on_bg(DARK_BG)
+splash_square = pad_square_rgb(splash_dark, DARK_BG, pad_ratio=0.18)
 splash_square.resize((1024, 1024), Image.LANCZOS).save(f"{OUT}/splash-icon.png", "PNG")
 splash_square.resize((1242, 1242), Image.LANCZOS).save(f"{OUT}/splash-image.png", "PNG")
 
-# Favicon (web)
-icon_square.resize((96, 96), Image.LANCZOS).save(f"{OUT}/favicon.png", "PNG")
+# 4. Favicon
+icon_white_padded.resize((96, 96), Image.LANCZOS).save(f"{OUT}/favicon.png", "PNG")
 
-# Logo-full for in-app use (auth screens, etc.) — keep aspect ratio, transparent
-logo_full = trim(full_rgba)
+# 5. Logo full for auth screens (on dark)
+logo_full_dark = composite_on_bg(DARK_BG)
 target_w = 800
-ratio = target_w / logo_full.size[0]
-target_h = int(logo_full.size[1] * ratio)
-logo_full.resize((target_w, target_h), Image.LANCZOS).save(f"{OUT}/logo-full.png", "PNG")
+ratio = target_w / logo_full_dark.size[0]
+target_h = int(logo_full_dark.size[1] * ratio)
+logo_full_dark.resize((target_w, target_h), Image.LANCZOS).save(f"{OUT}/logo-full.png", "PNG")
 
-# Icon-only PNG (transparent) for auth header
-icon_only_padded = pad_to_square(icon_only, pad_ratio=0.05)
-icon_only_padded.resize((512, 512), Image.LANCZOS).save(f"{OUT}/app-image.png", "PNG")
+# 6. Icon-only for in-app
+icon_white_padded.resize((512, 512), Image.LANCZOS).save(f"{OUT}/app-image.png", "PNG")
 
-print("✅ Icons built successfully")
+print("Icons built (flood-fill).")
 for f in ["icon.png", "adaptive-icon.png", "splash-icon.png", "splash-image.png",
           "favicon.png", "logo-full.png", "app-image.png"]:
     p = f"{OUT}/{f}"
-    print(f, os.path.getsize(p), "bytes", Image.open(p).size)
+    print(f, os.path.getsize(p), "bytes", Image.open(p).size, Image.open(p).mode)
