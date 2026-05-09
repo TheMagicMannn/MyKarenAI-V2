@@ -1,0 +1,325 @@
+{
+  "version": "1.0",
+  "last_reviewed": "2025-01",
+  "disclaimer": "These statute references are curated for the MyKaren self-help letter generator. They are accurate to the best of our knowledge as of the last_reviewed date but should not be relied on as legal advice. Always verify current text of the statute.",
+  "items": [
+    {
+      "jurisdiction": "us-CA",
+      "topic": "habitability",
+      "keywords": ["repair", "heat", "hot water", "plumbing", "mold", "pest", "electrical", "roof", "leak", "habitability", "uninhabitable"],
+      "citation": "California Civil Code §§1941-1941.1",
+      "text": "Every landlord of a dwelling intended for human occupation must make the premises fit for occupation. Untenantable conditions include lack of effective waterproofing, plumbing, hot and cold running water, heating, electrical lighting, clean and sanitary buildings, adequate trash receptacles, or floors, stairways and railings in good repair."
+    },
+    {
+      "jurisdiction": "us-CA",
+      "topic": "repair_and_deduct",
+      "keywords": ["repair", "deduct", "withhold", "self-help", "reasonable time"],
+      "citation": "California Civil Code §1942",
+      "text": "If the landlord neglects to repair dilapidations rendering the premises untenantable within a reasonable time after written or oral notice, the tenant may make the repairs and deduct the cost from rent (not exceeding one month's rent), or vacate the premises. The tenant may use this remedy no more than twice in any 12-month period."
+    },
+    {
+      "jurisdiction": "us-CA",
+      "topic": "retaliation",
+      "keywords": ["retaliation", "eviction", "raised rent", "after complaint"],
+      "citation": "California Civil Code §1942.5",
+      "text": "A landlord may not retaliate against a tenant (e.g. by eviction, rent increase, or service decrease) for the tenant's lawful complaints about habitability or for exercising rights under §1942 within 180 days."
+    },
+    {
+      "jurisdiction": "us-CA",
+      "topic": "escalation",
+      "keywords": ["housing authority", "complaint", "code", "inspector"],
+      "citation": "California Health & Safety Code §17920.3",
+      "text": "Tenants may file a habitability complaint with the local code enforcement / housing authority. Substandard conditions include those listed in §17920.3 (inadequate sanitation, structural hazards, infestation, etc.)."
+    },
+
+    {
+      "jurisdiction": "us-NY",
+      "topic": "habitability",
+      "keywords": ["repair", "heat", "hot water", "habitability", "uninhabitable", "mold"],
+      "citation": "New York Real Property Law §235-b",
+      "text": "In every written or oral residential lease, the landlord covenants and warrants that the premises are fit for human habitation, fit for the uses reasonably intended by the parties, and that the occupants will not be subjected to any conditions which would be dangerous, hazardous, or detrimental to their life, health, or safety. This warranty cannot be waived."
+    },
+    {
+      "jurisdiction": "us-NY",
+      "topic": "repair_and_deduct",
+      "keywords": ["repair", "deduct", "withhold", "abatement"],
+      "citation": "NY RPL §235-b (judicial remedy: rent abatement)",
+      "text": "Where the landlord breaches the warranty of habitability, the tenant may seek a rent abatement proportional to the reduced value of the premises, in addition to actual repair costs, in NY court. Self-help repair-and-deduct is not codified; tenants typically pursue an HP action in housing court."
+    },
+    {
+      "jurisdiction": "us-NY",
+      "topic": "retaliation",
+      "keywords": ["retaliation", "eviction"],
+      "citation": "NY Real Property Law §223-b",
+      "text": "A landlord may not retaliate against a tenant for making a good-faith complaint about a violation of any health/safety law, contacting a government agency, or organizing/joining a tenants' association. There is a presumption of retaliation if adverse action is taken within one year of the complaint."
+    },
+    {
+      "jurisdiction": "us-NY",
+      "topic": "escalation",
+      "keywords": ["housing authority", "311", "hpd", "code"],
+      "citation": "NYC Housing Maintenance Code (Admin. Code Title 27, Ch. 2) / HPD",
+      "text": "In NYC, tenants can file complaints with the Department of Housing Preservation & Development (HPD) by calling 311. Outside NYC, the local code enforcement office handles habitability complaints."
+    },
+
+    {
+      "jurisdiction": "us-TX",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "health", "safety"],
+      "citation": "Texas Property Code §92.052",
+      "text": "A landlord shall make a diligent effort to repair or remedy a condition if (1) the tenant gives notice to repair, (2) the tenant is not delinquent in rent, and (3) the condition materially affects the physical health or safety of an ordinary tenant."
+    },
+    {
+      "jurisdiction": "us-TX",
+      "topic": "notice",
+      "keywords": ["notice", "written", "7 days"],
+      "citation": "Texas Property Code §92.056",
+      "text": "The tenant must give the landlord notice of the condition. The landlord must repair or remedy within a reasonable time after receiving notice (presumed 7 days for ordinary conditions). The tenant must give a second notice if the landlord does not act, before exercising statutory remedies."
+    },
+    {
+      "jurisdiction": "us-TX",
+      "topic": "repair_and_deduct",
+      "keywords": ["repair", "deduct", "terminate", "reduce rent"],
+      "citation": "Texas Property Code §92.0561",
+      "text": "After proper notice, if the landlord does not repair within 7 days, the tenant may have the condition repaired and deduct from rent (capped at the greater of one month's rent or $500), terminate the lease, or seek judicial remedies including rent reduction."
+    },
+    {
+      "jurisdiction": "us-TX",
+      "topic": "retaliation",
+      "keywords": ["retaliation", "eviction"],
+      "citation": "Texas Property Code §92.331",
+      "text": "A landlord may not retaliate against a tenant by eviction, rent increase, or service deprivation in response to a good-faith complaint about repair conditions or to a government agency, within 6 months of the protected act."
+    },
+
+    {
+      "jurisdiction": "us-FL",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "building code", "plumbing", "heat"],
+      "citation": "Florida Statutes §83.51",
+      "text": "The landlord must comply with applicable building, housing, and health codes; maintain the roof, windows, doors, floors, steps, porches, exterior walls, and structural components; and keep plumbing in reasonable working condition. For non-single-family dwellings the landlord must also provide running water, hot water, heat, and extermination of pests."
+    },
+    {
+      "jurisdiction": "us-FL",
+      "topic": "notice",
+      "keywords": ["notice", "7 days", "written"],
+      "citation": "Florida Statutes §83.56(1)",
+      "text": "If the landlord materially fails to comply with §83.51, the tenant may deliver a written notice specifying the non-compliance and stating the tenant's intent to terminate or withhold rent if the landlord does not cure within 7 days."
+    },
+    {
+      "jurisdiction": "us-FL",
+      "topic": "rent_withholding",
+      "keywords": ["withhold", "rent", "escrow"],
+      "citation": "Florida Statutes §83.60",
+      "text": "In any action by a landlord for non-payment of rent, the tenant may raise the landlord's material non-compliance with §83.51 as a defense, provided the tenant has given the §83.56(1) 7-day notice and deposits accruing rent into the court registry."
+    },
+
+    {
+      "jurisdiction": "us-IL",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "chicago rlto"],
+      "citation": "Chicago Residential Landlord and Tenant Ordinance (RLTO), §5-12-070",
+      "text": "Within Chicago, the landlord must maintain the premises in compliance with all applicable provisions of the municipal code and supply heat, running water, hot water, electricity, gas, and plumbing."
+    },
+    {
+      "jurisdiction": "us-IL",
+      "topic": "repair_and_deduct",
+      "keywords": ["repair", "deduct"],
+      "citation": "Chicago RLTO §5-12-110(c)",
+      "text": "After 14 days written notice, if the landlord fails to comply with material provisions of the lease or municipal code, the tenant may have the work done and deduct the reasonable cost (up to half a month's rent or $500, whichever is greater) from rent. Illinois has no statewide repair-and-deduct statute outside Chicago/Evanston/Mt. Prospect."
+    },
+
+    {
+      "jurisdiction": "us-PA",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "implied warranty"],
+      "citation": "Pugh v. Holmes, 384 A.2d 1234 (Pa. 1978) — implied warranty of habitability",
+      "text": "Pennsylvania recognizes a judicially-implied warranty of habitability in residential leases. Landlords must provide premises that are safe, sanitary, and fit for human habitation; breach permits the tenant to repair-and-deduct, withhold rent, or terminate."
+    },
+    {
+      "jurisdiction": "us-PA",
+      "topic": "escalation",
+      "keywords": ["code", "complaint"],
+      "citation": "Pennsylvania Department of Health / local code enforcement",
+      "text": "Tenants in PA may file complaints with the local municipal code enforcement office or, for health hazards, the PA Department of Health."
+    },
+
+    {
+      "jurisdiction": "us-OH",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability"],
+      "citation": "Ohio Revised Code §5321.04",
+      "text": "The landlord must comply with all applicable building, housing, health and safety codes; make all repairs to keep the premises in a fit and habitable condition; and supply running water, reasonable heat, and electricity (unless tenant pays directly)."
+    },
+    {
+      "jurisdiction": "us-OH",
+      "topic": "rent_escrow",
+      "keywords": ["escrow", "deposit", "court"],
+      "citation": "Ohio Revised Code §5321.07",
+      "text": "After 30 days written notice, if the landlord fails to remedy a §5321.04 condition, the tenant may deposit rent with the clerk of the municipal court (rent escrow), apply to the court for appointment of a receiver, or terminate the lease."
+    },
+
+    {
+      "jurisdiction": "us-GA",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability"],
+      "citation": "Georgia Code §44-7-13",
+      "text": "The landlord must keep the premises in repair and is liable for any failure to do so or for damages arising from a defective condition. Georgia does not codify a 'repair-and-deduct' remedy; tenants must sue for damages or breach."
+    },
+    {
+      "jurisdiction": "us-GA",
+      "topic": "escalation",
+      "keywords": ["code", "complaint"],
+      "citation": "Georgia local code enforcement",
+      "text": "Georgia tenants should file habitability complaints with the local city or county code enforcement office."
+    },
+
+    {
+      "jurisdiction": "us-NC",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability"],
+      "citation": "North Carolina General Statutes §42-42",
+      "text": "The landlord must comply with all applicable building and housing codes; make all repairs to keep the premises fit and habitable; maintain in good and safe working order all electrical, plumbing, sanitary, heating, ventilating, and air-conditioning facilities."
+    },
+    {
+      "jurisdiction": "us-NC",
+      "topic": "retaliation",
+      "keywords": ["retaliation"],
+      "citation": "NC Gen. Stat. §42-37.1",
+      "text": "A landlord may not retaliate against a tenant by terminating the tenancy, refusing to renew, or decreasing services in response to the tenant's good-faith exercise of rights under Chapter 42, within 12 months of the protected act."
+    },
+
+    {
+      "jurisdiction": "us-MI",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability"],
+      "citation": "Michigan Compiled Laws §554.139",
+      "text": "The lessor covenants that the premises and all common areas are fit for the use intended by the parties, and that the lessor will keep the premises in reasonable repair during the term of the lease and comply with applicable health and safety laws. This covenant cannot be waived."
+    },
+
+    {
+      "jurisdiction": "us-NJ",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "marini"],
+      "citation": "Marini v. Ireland, 56 N.J. 130 (1970); N.J.S.A. 2A:42-85",
+      "text": "NJ recognizes a judicial implied warranty of habitability (Marini v. Ireland) and statutory tenant protections under the Tenants' Rights Act. Tenants may make essential repairs and deduct from rent if the landlord fails to repair after notice and a reasonable opportunity."
+    },
+    {
+      "jurisdiction": "us-NJ",
+      "topic": "retaliation",
+      "keywords": ["retaliation", "eviction"],
+      "citation": "N.J.S.A. 2A:42-10.10",
+      "text": "A landlord may not take reprisal against a tenant for the tenant's good-faith complaint to a government authority about a violation of any health or safety law, regulation, code, or ordinance, or for the tenant's exercise of any right under the lease or law."
+    },
+
+    {
+      "jurisdiction": "us-VA",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "VRLTA"],
+      "citation": "Virginia Residential Landlord and Tenant Act, §55.1-1220",
+      "text": "The landlord must comply with applicable building and housing codes; make all repairs and do whatever is necessary to keep the premises in a fit and habitable condition; keep all common areas clean and structurally safe; maintain electrical, plumbing, sanitary, HVAC, and other facilities in good working order."
+    },
+    {
+      "jurisdiction": "us-VA",
+      "topic": "escalation",
+      "keywords": ["tenant assertion", "court"],
+      "citation": "VRLTA §55.1-1244 (Tenant's Assertion)",
+      "text": "After 21 days written notice, if the landlord fails to remedy, the tenant may file a Tenant's Assertion in the General District Court asking for rent abatement, repair orders, or termination of the lease."
+    },
+
+    {
+      "jurisdiction": "us-WA",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability"],
+      "citation": "Revised Code of Washington §59.18.060",
+      "text": "The landlord must keep the premises fit for human habitation including weatherproofing, plumbing, hot and cold water, heating, electrical, and structural facilities. The landlord must make repairs to comply with applicable codes within reasonable time after written notice."
+    },
+    {
+      "jurisdiction": "us-WA",
+      "topic": "repair_and_deduct",
+      "keywords": ["repair", "deduct"],
+      "citation": "RCW §59.18.100",
+      "text": "After written notice, if the landlord fails to begin remedy within stipulated periods (24 hours for hot/cold water/heat/electricity; 72 hours for refrigerator/range; 10 days otherwise), the tenant may have repairs done and deduct the cost from rent (within statutory caps) or terminate the rental agreement."
+    },
+
+    {
+      "jurisdiction": "us-AZ",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability"],
+      "citation": "Arizona Revised Statutes §33-1324",
+      "text": "The landlord must comply with applicable building codes; make all repairs and do whatever is necessary to keep the premises in a fit and habitable condition; supply running water, reasonable amounts of hot water, heat, and air conditioning where required by law."
+    },
+    {
+      "jurisdiction": "us-AZ",
+      "topic": "repair_and_deduct",
+      "keywords": ["repair", "deduct", "self-help"],
+      "citation": "ARS §33-1363 (\"self-help for minor defects\")",
+      "text": "For minor defects costing under $300 or one-half month's rent (whichever is greater), after 10 days written notice, the tenant may have repairs made and deduct the cost from rent. For essential service failures, see §33-1364 (rent reduction or alternate housing)."
+    },
+
+    {
+      "jurisdiction": "us-MA",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "sanitary code"],
+      "citation": "Massachusetts General Laws Ch. 111 §127A; State Sanitary Code 105 CMR 410",
+      "text": "Landlords must comply with the State Sanitary Code, which requires safe heat, hot water, working plumbing, kitchens, watertight roofs, and freedom from infestation. Tenants may report violations to the local Board of Health for inspection."
+    },
+    {
+      "jurisdiction": "us-MA",
+      "topic": "rent_withholding",
+      "keywords": ["withhold", "rent"],
+      "citation": "M.G.L. Ch. 239 §8A",
+      "text": "After Board of Health certification of a Sanitary Code violation, the tenant may withhold rent. The tenant should hold withheld rent in a separate account and remain ready to pay if/when the landlord remedies."
+    },
+
+    {
+      "jurisdiction": "us-DC",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "housing code"],
+      "citation": "DC Housing Code, 14 DCMR §§300-307",
+      "text": "DC landlords must maintain rental housing in compliance with the DC Housing Regulations including structural safety, plumbing, heating, sanitary conditions, and pest control. Habitability is implied in every residential lease."
+    },
+
+    {
+      "jurisdiction": "us-default",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "warranty"],
+      "citation": "Implied Warranty of Habitability (common law, recognized in nearly all US states)",
+      "text": "Almost every US state recognizes, by statute or judicial decision, an implied warranty of habitability in residential leases requiring landlords to maintain rental housing in safe, sanitary, and habitable condition. Local building, housing, and health codes typically supplement this warranty."
+    },
+    {
+      "jurisdiction": "us-default",
+      "topic": "escalation",
+      "keywords": ["code", "housing authority", "complaint"],
+      "citation": "Local Code Enforcement / Housing Authority",
+      "text": "Tenants in any US state may file a habitability complaint with their local code enforcement office, building department, or housing authority for inspection and enforcement of housing codes."
+    },
+    {
+      "jurisdiction": "us-default",
+      "topic": "federal_fair_housing",
+      "keywords": ["discrimination", "fair housing", "disability", "family"],
+      "citation": "Fair Housing Act, 42 U.S.C. §§3601-3619",
+      "text": "It is unlawful for a landlord to discriminate based on race, color, religion, sex, disability, familial status, or national origin in renting, advertising, or providing housing services. Reasonable accommodations and modifications must be permitted for tenants with disabilities."
+    },
+
+    {
+      "jurisdiction": "uk",
+      "topic": "habitability",
+      "keywords": ["repair", "habitability", "disrepair"],
+      "citation": "Landlord and Tenant Act 1985, Section 11",
+      "text": "In any lease of a dwelling-house granted for a term of less than seven years, there is implied a covenant by the lessor: (a) to keep in repair the structure and exterior; (b) to keep in repair and proper working order installations for the supply of water, gas, electricity, sanitation, space heating, and water heating."
+    },
+    {
+      "jurisdiction": "uk",
+      "topic": "fitness",
+      "keywords": ["fitness", "habitation", "unfit"],
+      "citation": "Homes (Fitness for Human Habitation) Act 2018",
+      "text": "The Act amends the 1985 Act to require landlords to ensure that a dwelling is fit for human habitation at the start of, and throughout, the tenancy. Tenants can sue directly in court for an order requiring works and/or compensation."
+    },
+    {
+      "jurisdiction": "uk",
+      "topic": "escalation",
+      "keywords": ["council", "environmental health", "hhsrs"],
+      "citation": "Housing Act 2004 — HHSRS / Local Authority Environmental Health",
+      "text": "Tenants in England and Wales can ask the local authority's Environmental Health team to inspect under the Housing Health and Safety Rating System (HHSRS); the council can serve an Improvement Notice, Hazard Awareness Notice, Prohibition Order, or Emergency Remedial Action on the landlord."
+    }
+  ]
+}

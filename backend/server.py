@@ -21,6 +21,15 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
+# RAG pipeline services (Lease / Landlord-Tenant)
+from services.legal_retriever import retrieve_statutes
+from services.lease_extractor import extract_lease_clauses, format_clauses_for_prompt
+from services.landlord_composer import (
+    LANDLORD_SYSTEM_PROMPT_RAG,
+    build_user_message as build_landlord_user_message,
+    check_grounding as check_landlord_grounding,
+)
+
 # MongoDB
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ.get("DB_NAME", "mykaren_db")
@@ -150,6 +159,10 @@ class LetterResponse(BaseModel):
     form_data: Dict[str, Any]
     saved_to_folder_id: Optional[str] = None
     saved_to_folder_name: Optional[str] = None
+    legal_citations: List[Dict[str, Any]] = []
+    document_grounded: bool = False
+    jurisdiction_label: Optional[str] = None
+    used_rag_pipeline: bool = False
 
 
 class CustodyChatRequest(BaseModel):
@@ -480,12 +493,17 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
                 detail="Letter credit required. Please upgrade your plan.",
             )
 
-    system_prompt = CATEGORY_PROMPTS.get(req.category, CATEGORY_PROMPTS["other"])
+    # ── RAG outputs (filled by either the new pipeline OR left empty for legacy) ──
+    legal_citations: List[Dict[str, Any]] = []
+    document_grounded: bool = False
+    jurisdiction_label_out: Optional[str] = None
+    used_rag_pipeline: bool = False
+    letter_text: str = ""
 
-    # State-aware augmentation
     personal_info = current_user.get("personal_info", {})
     user_state = (personal_info.get("state") or "").strip()
-    user_country = (personal_info.get("country") or "").strip().lower()
+    user_country_raw = (personal_info.get("country") or "").strip()
+    user_country = user_country_raw.lower()
     is_us = user_country in {"united states", "usa", "us", "u.s.", "u.s.a.", "u.s.a", "america"}
     is_uk = user_country in {"united kingdom", "uk", "u.k.", "england", "scotland", "wales", "northern ireland", "great britain", "britain"}
     is_ireland = user_country in {"ireland", "republic of ireland", "ie"}
@@ -495,101 +513,14 @@ async def generate_letter(req: LetterGenerateRequest, current_user=Depends(get_c
         "germany", "france", "spain", "italy", "netherlands", "belgium", "portugal",
         "sweden", "denmark", "finland", "austria", "poland", "czech republic", "greece",
     }
-    state_aware_categories = {"landlord", "custody", "insurance", "work", "banned"}
 
-    state_directive = ""
-    if req.category in state_aware_categories:
-        if is_us and user_state:
-            state_directive = (
-                f"\n\nJURISDICTION DIRECTIVE: The sender is a resident of {user_state}, "
-                f"United States. You MUST cite specific {user_state} state statutes, codes, "
-                f"or case law that govern this matter wherever applicable. Where federal law "
-                f"applies, cite that too. Do NOT cite laws from other states unless directly "
-                f"relevant. Use {user_state}'s actual statutory section numbers (e.g. for "
-                f"California landlord-tenant: Civil Code §§1941-1942; for New York: RPL §235-b; "
-                f"for Texas: Property Code §92.056) — pick what's correct for {user_state}."
-            )
-        elif is_us and not user_state:
-            state_directive = (
-                "\n\nJURISDICTION DIRECTIVE: The sender is in the United States but has NOT "
-                "yet provided their state. You MUST include a clearly-worded prefatory note at "
-                "the very top of the letter (italicised or bracketed) stating: '[NOTE TO USER: "
-                "Without your state, MyKaren cannot validate or reference specific state "
-                "statutes, laws, or active case law. Add your state in Personal Details "
-                "(Settings → Personal Details) and regenerate this letter for state-specific "
-                "citations.]' Then proceed with FEDERAL law citations only and generic "
-                "principles — do NOT fabricate or guess state statutes."
-            )
-        elif is_uk:
-            state_directive = (
-                "\n\nJURISDICTION DIRECTIVE: The sender is a UK resident. You MUST cite UK "
-                "law and statutes ONLY — do NOT cite any US state statutes. Use the "
-                "appropriate UK Acts for the category (e.g. landlord: Landlord and Tenant Act "
-                "1985 s.11, Homes (Fitness for Human Habitation) Act 2018; employment: "
-                "Equality Act 2010, Employment Rights Act 1996; consumer: Consumer Rights "
-                "Act 2015; insurance: FCA ICOBS rules, Financial Ombudsman Service). Refer "
-                "to the relevant UK regulator or ombudsman for escalation. Where applicable "
-                "in Scotland or Northern Ireland, mention the equivalent local statute."
-            )
-        elif is_ireland:
-            state_directive = (
-                "\n\nJURISDICTION DIRECTIVE: The sender is in the Republic of Ireland. Cite "
-                "Irish statutes ONLY — do NOT cite US or UK law. Use Residential Tenancies "
-                "Act 2004 (landlord), Employment Equality Acts 1998-2015 (work), Consumer "
-                "Protection Act 2007, etc. Reference the Workplace Relations Commission, "
-                "RTB, or Financial Services and Pensions Ombudsman as applicable."
-            )
-        elif is_canada:
-            state_directive = (
-                "\n\nJURISDICTION DIRECTIVE: The sender is in Canada. Cite Canadian federal "
-                "and provincial law ONLY — do NOT cite US state statutes. If a Canadian "
-                "province is provided, cite that province's laws (e.g. Ontario Residential "
-                "Tenancies Act 2006). Otherwise, cite federal law and recommend the user "
-                "add their province for province-specific citations."
-            )
-        elif is_australia:
-            state_directive = (
-                "\n\nJURISDICTION DIRECTIVE: The sender is in Australia. Cite Australian "
-                "Commonwealth and state law ONLY — do NOT cite US state statutes. Reference "
-                "the relevant state's Residential Tenancies Act, Fair Work Act 2009, "
-                "Australian Consumer Law (ACL), etc."
-            )
-        elif is_eu:
-            state_directive = (
-                "\n\nJURISDICTION DIRECTIVE: The sender is in an EU member state. Cite EU "
-                "directives and the relevant national implementations ONLY — do NOT cite US "
-                "state statutes. Use Consumer Sales Directive, GDPR, Working Time Directive, "
-                "Equal Treatment Framework Directive, and the equivalent national civil/"
-                "employment codes."
-            )
-        elif user_country:
-            # Other countries — explicit non-US directive
-            country_display = personal_info.get("country", user_country.title())
-            state_directive = (
-                f"\n\nJURISDICTION DIRECTIVE: The sender is in {country_display}. Do NOT "
-                f"cite US state statutes. Cite the relevant {country_display} national "
-                f"laws, regulations, and ombudsman processes only. If you are uncertain "
-                f"about specific {country_display} statutes, state generic legal principles "
-                f"and recommend the user consult a local solicitor."
-            )
-
-    # Build user message from form data
-    form_lines = []
-    for key, value in req.form_data.items():
-        if value:
-            label = key.replace("_", " ").title()
-            form_lines.append(f"{label}: {value}")
-    form_text = "\n".join(form_lines)
-
-    user_message_text = f"""Please draft a complete, formal complaint letter using the following details:
-
-{form_text}
-
-The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send.{state_directive}"""
-
-    # Inject user's personal info as sender details
-    full_name = personal_info.get("full_name") or current_user.get("full_name") or req.form_data.get("your_name") or req.form_data.get("tenant_name") or req.form_data.get("passenger_names") or ""
-    if personal_info or full_name:
+    # ─── RAG pipeline branch — currently: landlord only ───────────────────────
+    if req.category == "landlord":
+        used_rag_pipeline = True
+        full_name = (
+            personal_info.get("full_name") or current_user.get("full_name")
+            or req.form_data.get("tenant_name") or ""
+        )
         sender_parts = list(filter(None, [
             full_name,
             personal_info.get("address_line_1", ""),
@@ -603,13 +534,217 @@ The letter should be professional, firm, and cite the relevant laws. Include all
             f"Tel: {personal_info['phone']}" if personal_info.get("phone") else "",
             f"Email: {current_user['email']}",
         ]))
-        if sender_parts:
-            user_message_text = f"SENDER DETAILS (use in letter header):\n" + "\n".join(sender_parts) + "\n\n" + user_message_text
+        sender_block = (
+            "SENDER DETAILS (use in letter header):\n" + "\n".join(sender_parts)
+        ) if sender_parts else ""
 
-    # If scanned document context provided, enrich the prompt
-    doc_context = req.form_data.get('document_context', '').strip()
-    if doc_context:
-        user_message_text += f"""
+        complaint_text = " ".join([
+            str(v) for v in req.form_data.values()
+            if v and isinstance(v, str)
+        ])
+        user_complaint = (
+            req.form_data.get("issue_description")
+            or req.form_data.get("complaint")
+            or req.form_data.get("description")
+            or complaint_text
+        )
+
+        # Stage A — retrieve curated state law
+        retrieval = retrieve_statutes(
+            category="landlord",
+            country=user_country_raw,
+            state=user_state,
+            complaint_text=complaint_text,
+            top_k=8,
+        )
+        legal_citations = retrieval["items"]
+        jurisdiction_label_out = retrieval["jurisdiction_label"]
+
+        # Stage B — extract lease clauses (if user attached a vault doc)
+        lease_clauses_block = ""
+        has_lease = False
+        if req.attached_vault_doc_ids:
+            # Prefer a doc explicitly typed as lease/tenancy; else first attached
+            preferred = await db.vault_documents.find_one({
+                "_id": {"$in": req.attached_vault_doc_ids},
+                "user_id": user_id,
+                "document_type": {"$in": ["lease_agreement", "tenancy_agreement", "rental_agreement"]},
+            })
+            if not preferred:
+                preferred = await db.vault_documents.find_one({
+                    "_id": {"$in": req.attached_vault_doc_ids},
+                    "user_id": user_id,
+                })
+            if preferred and preferred.get("extracted_text"):
+                cached = preferred.get("lease_extraction") or {}
+                extraction = await extract_lease_clauses(
+                    preferred["extracted_text"],
+                    cached_extraction=cached,
+                )
+                if not extraction.get("cached") and extraction.get("clauses"):
+                    await db.vault_documents.update_one(
+                        {"_id": preferred["_id"]},
+                        {"$set": {"lease_extraction": {
+                            "clauses": extraction["clauses"],
+                            "source_hash": extraction["source_hash"],
+                            "model": extraction.get("model", ""),
+                        }}},
+                    )
+                if extraction.get("clauses"):
+                    has_lease = True
+                    lease_clauses_block = format_clauses_for_prompt(extraction["clauses"])
+
+        # Stage C — compose letter
+        extra_instructions = (
+            req.form_data.get("extra_instructions")
+            or req.form_data.get("_extra_instructions")
+            or ""
+        )
+        user_message_text = build_landlord_user_message(
+            sender_block=sender_block,
+            user_complaint=user_complaint,
+            statutes=legal_citations,
+            jurisdiction_label=retrieval["jurisdiction_label"],
+            is_default_fallback=retrieval["is_default_fallback"],
+            lease_clauses_block=lease_clauses_block,
+            has_lease=has_lease,
+            extra_instructions=extra_instructions,
+        )
+
+        try:
+            session_id = f"letter-rag-{user_id}-{uuid.uuid4()}"
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=session_id,
+                system_message=LANDLORD_SYSTEM_PROMPT_RAG,
+            ).with_model("openai", "gpt-4o-mini")
+            response = await chat.send_message(UserMessage(text=user_message_text))
+            letter_text = response or ""
+        except Exception as e:
+            logger.error(f"RAG LLM error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to generate letter. Please try again.")
+
+        grounding = check_landlord_grounding(letter_text, legal_citations)
+        document_grounded = bool(grounding["document_grounded"])
+
+    # ─── LEGACY pipeline (all other categories) ───────────────────────────────
+    if not used_rag_pipeline:
+        system_prompt = CATEGORY_PROMPTS.get(req.category, CATEGORY_PROMPTS["other"])
+        state_aware_categories = {"landlord", "custody", "insurance", "work", "banned"}
+
+        state_directive = ""
+        if req.category in state_aware_categories:
+            if is_us and user_state:
+                state_directive = (
+                    f"\n\nJURISDICTION DIRECTIVE: The sender is a resident of {user_state}, "
+                    f"United States. You MUST cite specific {user_state} state statutes, codes, "
+                    f"or case law that govern this matter wherever applicable. Where federal law "
+                    f"applies, cite that too. Do NOT cite laws from other states unless directly "
+                    f"relevant. Use {user_state}'s actual statutory section numbers (e.g. for "
+                    f"California landlord-tenant: Civil Code §§1941-1942; for New York: RPL §235-b; "
+                    f"for Texas: Property Code §92.056) — pick what's correct for {user_state}."
+                )
+            elif is_us and not user_state:
+                state_directive = (
+                    "\n\nJURISDICTION DIRECTIVE: The sender is in the United States but has NOT "
+                    "yet provided their state. You MUST include a clearly-worded prefatory note at "
+                    "the very top of the letter (italicised or bracketed) stating: '[NOTE TO USER: "
+                    "Without your state, MyKaren cannot validate or reference specific state "
+                    "statutes, laws, or active case law. Add your state in Personal Details "
+                    "(Settings → Personal Details) and regenerate this letter for state-specific "
+                    "citations.]' Then proceed with FEDERAL law citations only and generic "
+                    "principles — do NOT fabricate or guess state statutes."
+                )
+            elif is_uk:
+                state_directive = (
+                    "\n\nJURISDICTION DIRECTIVE: The sender is a UK resident. You MUST cite UK "
+                    "law and statutes ONLY — do NOT cite any US state statutes. Use the "
+                    "appropriate UK Acts for the category (e.g. landlord: Landlord and Tenant Act "
+                    "1985 s.11, Homes (Fitness for Human Habitation) Act 2018; employment: "
+                    "Equality Act 2010, Employment Rights Act 1996; consumer: Consumer Rights "
+                    "Act 2015; insurance: FCA ICOBS rules, Financial Ombudsman Service). Refer "
+                    "to the relevant UK regulator or ombudsman for escalation. Where applicable "
+                    "in Scotland or Northern Ireland, mention the equivalent local statute."
+                )
+            elif is_ireland:
+                state_directive = (
+                    "\n\nJURISDICTION DIRECTIVE: The sender is in the Republic of Ireland. Cite "
+                    "Irish statutes ONLY — do NOT cite US or UK law. Use Residential Tenancies "
+                    "Act 2004 (landlord), Employment Equality Acts 1998-2015 (work), Consumer "
+                    "Protection Act 2007, etc. Reference the Workplace Relations Commission, "
+                    "RTB, or Financial Services and Pensions Ombudsman as applicable."
+                )
+            elif is_canada:
+                state_directive = (
+                    "\n\nJURISDICTION DIRECTIVE: The sender is in Canada. Cite Canadian federal "
+                    "and provincial law ONLY — do NOT cite US state statutes. If a Canadian "
+                    "province is provided, cite that province's laws (e.g. Ontario Residential "
+                    "Tenancies Act 2006). Otherwise, cite federal law and recommend the user "
+                    "add their province for province-specific citations."
+                )
+            elif is_australia:
+                state_directive = (
+                    "\n\nJURISDICTION DIRECTIVE: The sender is in Australia. Cite Australian "
+                    "Commonwealth and state law ONLY — do NOT cite US state statutes. Reference "
+                    "the relevant state's Residential Tenancies Act, Fair Work Act 2009, "
+                    "Australian Consumer Law (ACL), etc."
+                )
+            elif is_eu:
+                state_directive = (
+                    "\n\nJURISDICTION DIRECTIVE: The sender is in an EU member state. Cite EU "
+                    "directives and the relevant national implementations ONLY — do NOT cite US "
+                    "state statutes. Use Consumer Sales Directive, GDPR, Working Time Directive, "
+                    "Equal Treatment Framework Directive, and the equivalent national civil/"
+                    "employment codes."
+                )
+            elif user_country:
+                # Other countries — explicit non-US directive
+                country_display = personal_info.get("country", user_country.title())
+                state_directive = (
+                    f"\n\nJURISDICTION DIRECTIVE: The sender is in {country_display}. Do NOT "
+                    f"cite US state statutes. Cite the relevant {country_display} national "
+                    f"laws, regulations, and ombudsman processes only. If you are uncertain "
+                    f"about specific {country_display} statutes, state generic legal principles "
+                    f"and recommend the user consult a local solicitor."
+                )
+
+        # Build user message from form data
+        form_lines = []
+        for key, value in req.form_data.items():
+            if value:
+                label = key.replace("_", " ").title()
+                form_lines.append(f"{label}: {value}")
+        form_text = "\n".join(form_lines)
+
+        user_message_text = f"""Please draft a complete, formal complaint letter using the following details:
+
+{form_text}
+
+The letter should be professional, firm, and cite the relevant laws. Include all standard letter formatting (sender details placeholder, date, recipient address placeholder, subject line, body paragraphs, closing signature placeholder). Make it comprehensive and ready to send.{state_directive}"""
+
+        # Inject user's personal info as sender details
+        full_name = personal_info.get("full_name") or current_user.get("full_name") or req.form_data.get("your_name") or req.form_data.get("tenant_name") or req.form_data.get("passenger_names") or ""
+        if personal_info or full_name:
+            sender_parts = list(filter(None, [
+                full_name,
+                personal_info.get("address_line_1", ""),
+                personal_info.get("address_line_2", ""),
+                ", ".join(filter(None, [
+                    personal_info.get("city", ""),
+                    personal_info.get("state", ""),
+                    personal_info.get("postcode", ""),
+                ])),
+                personal_info.get("country", ""),
+                f"Tel: {personal_info['phone']}" if personal_info.get("phone") else "",
+                f"Email: {current_user['email']}",
+            ]))
+            if sender_parts:
+                user_message_text = f"SENDER DETAILS (use in letter header):\n" + "\n".join(sender_parts) + "\n\n" + user_message_text
+
+        # If scanned document context provided, enrich the prompt
+        doc_context = req.form_data.get('document_context', '').strip()
+        if doc_context:
+            user_message_text += f"""
 
 IMPORTANT — DOCUMENT CONTEXT: The user has scanned a relevant legal document. Reference specific clauses, dates, and provisions from it in the letter:
 
@@ -617,20 +752,20 @@ IMPORTANT — DOCUMENT CONTEXT: The user has scanned a relevant legal document. 
 
 Cite specific clauses from the above document (by number/heading if visible) to make the letter more legally compelling."""
 
-    try:
-        session_id = f"letter-{user_id}-{uuid.uuid4()}"
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=session_id,
-            system_message=system_prompt,
-        ).with_model("openai", "gpt-4o-mini")
+        try:
+            session_id = f"letter-{user_id}-{uuid.uuid4()}"
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=session_id,
+                system_message=system_prompt,
+            ).with_model("openai", "gpt-4o-mini")
 
-        response = await chat.send_message(UserMessage(text=user_message_text))
-        letter_text = response
+            response = await chat.send_message(UserMessage(text=user_message_text))
+            letter_text = response
 
-    except Exception as e:
-        logger.error(f"LLM error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate letter. Please try again.")
+        except Exception as e:
+            logger.error(f"LLM error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to generate letter. Please try again.")
 
     # Decrement credit or mark trial used
     if req.category not in PREMIUM_CATEGORIES and subscription_tier == "free":
@@ -655,6 +790,10 @@ Cite specific clauses from the above document (by number/heading if visible) to 
         "letter_text": letter_text,
         "form_data": req.form_data,
         "created_at": now_iso,
+        "legal_citations": legal_citations,
+        "document_grounded": document_grounded,
+        "jurisdiction_label": jurisdiction_label_out,
+        "used_rag_pipeline": used_rag_pipeline,
     }
     await db.letters.insert_one(letter_doc)
 
@@ -739,6 +878,10 @@ Cite specific clauses from the above document (by number/heading if visible) to 
         form_data=req.form_data,
         saved_to_folder_id=saved_to_folder_id,
         saved_to_folder_name=saved_to_folder_name,
+        legal_citations=legal_citations,
+        document_grounded=document_grounded,
+        jurisdiction_label=jurisdiction_label_out,
+        used_rag_pipeline=used_rag_pipeline,
     )
 
 
@@ -757,6 +900,10 @@ async def get_history(current_user=Depends(get_current_user)):
             form_data=l.get("form_data", {}),
             saved_to_folder_id=l.get("saved_to_folder_id"),
             saved_to_folder_name=l.get("saved_to_folder_name"),
+            legal_citations=l.get("legal_citations", []),
+            document_grounded=bool(l.get("document_grounded", False)),
+            jurisdiction_label=l.get("jurisdiction_label"),
+            used_rag_pipeline=bool(l.get("used_rag_pipeline", False)),
         ))
     return result
 
@@ -775,6 +922,10 @@ async def get_letter(letter_id: str, current_user=Depends(get_current_user)):
         form_data=letter.get("form_data", {}),
         saved_to_folder_id=letter.get("saved_to_folder_id"),
         saved_to_folder_name=letter.get("saved_to_folder_name"),
+        legal_citations=letter.get("legal_citations", []),
+        document_grounded=bool(letter.get("document_grounded", False)),
+        jurisdiction_label=letter.get("jurisdiction_label"),
+        used_rag_pipeline=bool(letter.get("used_rag_pipeline", False)),
     )
 
 

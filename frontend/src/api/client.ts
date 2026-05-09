@@ -39,6 +39,27 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return res.json();
 }
 
+export type LegalCitation = {
+  citation: string;
+  text: string;
+  topic?: string;
+};
+
+export type LetterApiResponse = {
+  id: string;
+  category: string;
+  title: string;
+  letter_text: string;
+  created_at: string;
+  form_data: Record<string, string>;
+  saved_to_folder_id?: string | null;
+  saved_to_folder_name?: string | null;
+  legal_citations?: LegalCitation[];
+  document_grounded?: boolean;
+  jurisdiction_label?: string | null;
+  used_rag_pipeline?: boolean;
+};
+
 export const api = {
   // ── Auth ──────────────────────────────────────────────────────────────────
   generateLetter: (
@@ -46,28 +67,16 @@ export const api = {
     formData: Record<string, string>,
     attached_vault_doc_ids: string[] = []
   ) =>
-    request<{
-      id: string; category: string; title: string;
-      letter_text: string; created_at: string; form_data: Record<string, string>;
-      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
-    }>('/api/letters/generate', {
+    request<LetterApiResponse>('/api/letters/generate', {
       method: 'POST',
       body: JSON.stringify({ category, form_data: formData, attached_vault_doc_ids }),
     }),
 
   getHistory: () =>
-    request<Array<{
-      id: string; category: string; title: string; letter_text: string; created_at: string;
-      form_data: Record<string, string>;
-      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
-    }>>('/api/letters/history'),
+    request<LetterApiResponse[]>('/api/letters/history'),
 
   getLetter: (id: string) =>
-    request<{
-      id: string; category: string; title: string; letter_text: string; created_at: string;
-      form_data: Record<string, string>;
-      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
-    }>(`/api/letters/${id}`),
+    request<LetterApiResponse>(`/api/letters/${id}`),
 
   updateLetter: (id: string, letter_text: string) =>
     request<{ success: boolean }>(`/api/letters/${id}`, {

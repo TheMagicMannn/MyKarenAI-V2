@@ -29,6 +29,8 @@ export default function LetterPreviewScreen() {
   const [regenInstructions, setRegenInstructions] = useState('');
   const [regenerating, setRegenerating] = useState(false);
 
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
+
   const { data: letter, isLoading, error } = useQuery({
     queryKey: ['letter', id],
     queryFn: () => api.getLetter(id!),
@@ -264,6 +266,56 @@ export default function LetterPreviewScreen() {
           <Text style={styles.letterText} selectable>{letter.letter_text}</Text>
         </View>
 
+        {/* ── Sources Used (RAG transparency panel) ───────────────────────── */}
+        {letter.legal_citations && letter.legal_citations.length > 0 && (
+          <View style={styles.sourcesCard} testID="sources-panel">
+            <TouchableOpacity
+              testID="sources-toggle"
+              activeOpacity={0.7}
+              onPress={() => { H.tap(); setSourcesExpanded((v) => !v); }}
+              style={styles.sourcesHeader}
+            >
+              <View style={styles.sourcesHeaderLeft}>
+                <Ionicons name="library-outline" size={18} color={COLORS.primary} />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.sourcesTitle}>
+                    Sources used ({letter.legal_citations.length})
+                  </Text>
+                  <Text style={styles.sourcesSubtitle} numberOfLines={1}>
+                    {letter.jurisdiction_label || 'Curated legal corpus'}
+                    {letter.document_grounded ? '  •  Grounded ✓' : ''}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons
+                name={sourcesExpanded ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={COLORS.textTertiary}
+              />
+            </TouchableOpacity>
+
+            {sourcesExpanded && (
+              <View style={styles.sourcesBody}>
+                {letter.legal_citations.map((c, idx) => (
+                  <View key={idx} style={styles.citationRow}>
+                    <View style={styles.citationBadge}>
+                      <Text style={styles.citationBadgeText}>{idx + 1}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.citationName} numberOfLines={2}>{c.citation}</Text>
+                      <Text style={styles.citationText} numberOfLines={4}>{c.text}</Text>
+                    </View>
+                  </View>
+                ))}
+                <Text style={styles.citationFooter}>
+                  These statutes were retrieved from MyKaren&apos;s curated legal corpus and provided to the
+                  AI as the only allowed legal references for this letter.
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
         <TouchableOpacity
           testID="regenerate-letter-button"
           style={styles.regenBtn}
@@ -422,6 +474,41 @@ const styles = StyleSheet.create({
   },
   regenTitle: { fontSize: 14, fontWeight: '700', color: COLORS.primary },
   regenSub: { fontSize: 11, color: COLORS.textSecondary, marginTop: 2 },
+
+  // Sources panel (RAG transparency)
+  sourcesCard: {
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 12, marginBottom: 14, overflow: 'hidden',
+  },
+  sourcesHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 14, paddingVertical: 12,
+  },
+  sourcesHeaderLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
+  sourcesTitle: { fontSize: 14, fontWeight: '700', color: '#FFFFFF' },
+  sourcesSubtitle: { fontSize: 11, color: COLORS.textSecondary, marginTop: 2 },
+  sourcesBody: {
+    paddingHorizontal: 14, paddingBottom: 14, paddingTop: 4,
+    borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)',
+  },
+  citationRow: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10,
+    paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.04)',
+  },
+  citationBadge: {
+    width: 22, height: 22, borderRadius: 11,
+    backgroundColor: COLORS.primary + '33',
+    alignItems: 'center', justifyContent: 'center',
+    marginTop: 2,
+  },
+  citationBadgeText: { fontSize: 11, fontWeight: '700', color: COLORS.primary },
+  citationName: { fontSize: 13, fontWeight: '600', color: '#FFFFFF', marginBottom: 4 },
+  citationText: { fontSize: 12, color: COLORS.textSecondary, lineHeight: 17 },
+  citationFooter: {
+    fontSize: 10, color: COLORS.textTertiary, lineHeight: 14,
+    marginTop: 10, fontStyle: 'italic',
+  },
 
   disclaimerBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', paddingHorizontal: 4 },
   disclaimerText: { flex: 1, fontSize: 11, color: COLORS.textTertiary, lineHeight: 16 },
