@@ -55,6 +55,7 @@ export default function VaultScreen() {
   const [renameText, setRenameText] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null); // null = All
+  const [searchQuery, setSearchQuery] = useState('');
 
   const { data: folders } = useQuery({
     queryKey: ['folders'],
@@ -67,6 +68,29 @@ export default function VaultScreen() {
     queryFn: () => api.getVaultDocuments(activeFolderId || undefined),
     retry: 1,
   });
+
+  // Apply client-side search filter
+  const filteredDocs = React.useMemo(() => {
+    if (!docs) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return docs;
+    return docs.filter((d: any) => {
+      const haystack = [
+        d.name,
+        d.summary,
+        d.original_filename,
+        d.document_type,
+        ...(d.parties || []),
+        ...(d.key_clauses || []),
+        ...(d.important_dates || []),
+        ...(d.financial_figures || []),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [docs, searchQuery]);
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteVaultDocument(id),
@@ -202,7 +226,11 @@ export default function VaultScreen() {
           </View>
           <View>
             <Text style={styles.headerTitle}>Document Vault</Text>
-            <Text style={styles.headerSub}>{docs?.length ?? 0} saved document{docs?.length !== 1 ? 's' : ''}</Text>
+            <Text style={styles.headerSub}>
+              {searchQuery
+                ? `${filteredDocs.length} match${filteredDocs.length !== 1 ? 'es' : ''} for "${searchQuery}"`
+                : `${docs?.length ?? 0} saved document${docs?.length !== 1 ? 's' : ''}`}
+            </Text>
           </View>
         </View>
         <TouchableOpacity
@@ -213,6 +241,30 @@ export default function VaultScreen() {
         >
           <Ionicons name="add" size={22} color="#FFFFFF" />
         </TouchableOpacity>
+      </View>
+
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color={COLORS.textTertiary} />
+        <TextInput
+          testID="vault-search-input"
+          style={styles.searchInput}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search docs by name, party, clause…"
+          placeholderTextColor={COLORS.textTertiary}
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+        />
+        {!!searchQuery && (
+          <TouchableOpacity
+            testID="vault-search-clear"
+            onPress={() => setSearchQuery('')}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name="close-circle" size={18} color={COLORS.textTertiary} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {!!folders?.length && (
@@ -280,31 +332,52 @@ export default function VaultScreen() {
             <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
         </View>
-      ) : !docs?.length ? (
+      ) : !filteredDocs?.length ? (
         <View style={styles.center}>
           <View style={styles.emptyIcon}>
-            <Ionicons name="folder-open-outline" size={56} color={COLORS.textTertiary} />
+            <Ionicons
+              name={searchQuery ? 'search-outline' : 'folder-open-outline'}
+              size={56}
+              color={COLORS.textTertiary}
+            />
           </View>
           <Text style={styles.emptyTitle}>
-            {activeFolderId ? 'No documents in this folder' : 'Vault is Empty'}
+            {searchQuery
+              ? 'No matches'
+              : activeFolderId ? 'No documents in this folder' : 'Vault is Empty'}
           </Text>
           <Text style={styles.emptyText}>
-            {activeFolderId
+            {searchQuery
+              ? `Nothing matches "${searchQuery}". Try a different name, party, or clause.`
+              : activeFolderId
               ? 'Upload a document and pick this folder, or pick "All" above to see everything.'
               : 'Save lease agreements, custody orders, insurance policies and other documents to reuse them in any complaint letter.'}
           </Text>
-          <TouchableOpacity
-            testID="add-first-vault-doc-button"
-            style={styles.emptyAddBtn}
-            onPress={() => router.push('/vault-upload')}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="cloud-upload-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.emptyAddText}>
-              {activeFolderId ? 'Add Document' : 'Add Your First Document'}
-            </Text>
-          </TouchableOpacity>
-          {!activeFolderId && (
+          {!searchQuery && (
+            <TouchableOpacity
+              testID="add-first-vault-doc-button"
+              style={styles.emptyAddBtn}
+              onPress={() => router.push('/vault-upload')}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="cloud-upload-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.emptyAddText}>
+                {activeFolderId ? 'Add Document' : 'Add Your First Document'}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {searchQuery && (
+            <TouchableOpacity
+              testID="vault-clear-search-from-empty"
+              style={styles.emptyAddBtn}
+              onPress={() => setSearchQuery('')}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="close-circle-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.emptyAddText}>Clear Search</Text>
+            </TouchableOpacity>
+          )}
+          {!activeFolderId && !searchQuery && (
             <View style={styles.supportedTypes}>
               {['PDF', 'DOCX', 'XLSX', 'Photo/Scan'].map((t) => (
                 <View key={t} style={styles.typePillSmall}>
@@ -317,7 +390,7 @@ export default function VaultScreen() {
       ) : (
         <FlatList
           testID="vault-documents-list"
-          data={docs}
+          data={filteredDocs}
           keyExtractor={(item) => item.id}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
@@ -381,6 +454,16 @@ const styles = StyleSheet.create({
     width: 40, height: 40, borderRadius: 12,
     backgroundColor: COLORS.primary,
     alignItems: 'center', justifyContent: 'center',
+  },
+  searchBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: COLORS.bgSecondary,
+    borderRadius: 12, borderWidth: 1, borderColor: COLORS.border,
+    marginHorizontal: 16, marginTop: 12, marginBottom: 4,
+    paddingHorizontal: 12, paddingVertical: 10,
+  },
+  searchInput: {
+    flex: 1, color: '#FFFFFF', fontSize: 14, paddingVertical: 0,
   },
   folderChipsContainer: {
     borderBottomWidth: 1, borderBottomColor: COLORS.border,

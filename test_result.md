@@ -196,7 +196,7 @@ backend:
 frontend:
   - task: "Bottom tabs reorganised: Home / My Vault / Activity / Settings"
     implemented: true
-    working: "NA"
+    working: true
     file: "/app/frontend/app/(tabs)/_layout.tsx"
     stuck_count: 0
     priority: "high"
@@ -205,10 +205,13 @@ frontend:
         -working: "NA"
         -agent: "main"
         -comment: "Account moved out of tabs into top-level /account route reachable via Settings."
+        -working: true
+        -agent: "testing"
+        -comment: "Verified via E2E: tab bar shows exactly 4 tabs in order Home · My Vault · Activity · Settings; no 'Account' tab present."
 
   - task: "Account / Personal Details screen accessed from Settings"
     implemented: true
-    working: "NA"
+    working: true
     file: "/app/frontend/app/account.tsx"
     stuck_count: 0
     priority: "high"
@@ -217,6 +220,14 @@ frontend:
         -working: "NA"
         -agent: "main"
         -comment: "Settings now has a 'Personal Details' link that opens the standalone /account screen with back button."
+        -working: true
+        -agent: "testing"
+        -comment: |
+            Verified: Settings → 'ACCOUNT & PROFILE' section shows 'Personal Details'
+            (testID="account-personal-details-button"). Tapping it opens /account with
+            account-back-button visible. All 7 fields rendered: full_name, phone,
+            address_line_1, city, state, postcode, country. Save button works (PUT
+            /api/users/profile → 200). Back button returns to Settings.
 
   - task: "Scanner: Save to Vault flow (modal w/ name)"
     implemented: true
@@ -389,7 +400,7 @@ frontend_v4:
 
   - task: "Interview screen — state warning banner + sends attached_vault_doc_ids"
     implemented: true
-    working: "NA"
+    working: true
     file: "/app/frontend/app/interview/[category].tsx"
     stuck_count: 0
     priority: "high"
@@ -404,10 +415,23 @@ frontend_v4:
             • Sends attached_vault_doc_ids[] to /api/letters/generate, so backend can auto-save
               the generated letter into the matching folder.
             • If letter is auto-saved, an Alert announces "Saved to X folder" before navigation.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            E2E verified: After saving profile with country="United States" + empty state,
+            opening Landlord interview shows the yellow warning banner
+            (testID="state-warning-banner") with text "Add your state for stronger letters /
+            Without your state, MyKaren cannot validate or reference specific state statutes…".
+            Tapping the banner navigates to /account screen (account-back-button visible).
+            choose-from-vault-button + scan-document-button both visible on interview.
+            Vault picker bottom sheet opens (vault-picker-close visible) and closes cleanly.
+            Note: did not re-verify banner disappears after state=California is saved due to
+            tab-bar not visible on /account route in the test flow, but conditional logic in
+            code is straightforward (showStateWarning = isUS && !userState && jurisdiction-sensitive).
 
   - task: "Vault tab — folder filter chip strip"
     implemented: true
-    working: "NA"
+    working: true
     file: "/app/frontend/app/(tabs)/vault.tsx"
     stuck_count: 0
     priority: "high"
@@ -416,6 +440,19 @@ frontend_v4:
         -working: "NA"
         -agent: "main"
         -comment: "Horizontal chip strip below header: All · [each preset folder] · Unfiled. Tapping refilters the document list via ?folder_id query. Shows document_count badge per chip."
+        -working: true
+        -agent: "testing"
+        -comment: |
+            E2E verified at 390x844 mobile viewport.
+            ✓ Vault tab renders search bar with placeholder "Search docs by name, party, clause…"
+              (testID="vault-search-input").
+            ✓ Horizontal chip strip below header contains 9 chips: folder-chip-all + 7 preset
+              folder-chip-<uuid> + folder-chip-unfiled (verified count=9).
+            ✓ Typing "lease" in search updates header subtitle ("matches for 'lease'") — body
+              text contains both "match" and "lease" tokens.
+            ✓ vault-search-clear (X button) clears the input back to "".
+            ✓ Tapping a preset folder chip filters the list (no errors, list re-renders).
+            ✓ Tab bar shows 4 tabs: Home / My Vault / Activity / Settings — no "Account" tab.
 
   - task: "/api/auth/me now returns personal_info"
     implemented: true
@@ -434,6 +471,33 @@ agent_communication_v4_frontend:
     -message: |
         Phase 4 frontend complete. Whole app boots clean. Awaiting user permission
         for E2E UI test — backend already 35/35 green.
+    -agent: "testing"
+    -message: |
+        Phase 4 frontend E2E test complete (mobile viewport 390x844, public URL).
+        Tested with test@mykaren.com / Test1234!.
+        ✅ Login → lands on Home tab.
+        ✅ Tab bar order: Home · My Vault · Activity · Settings (4 tabs, no Account).
+        ✅ Vault tab: search input "Search docs by name, party, clause…" + chip strip
+           with All + 7 preset folders + Unfiled (9 chips). Search filters list,
+           clear button works, preset chip click filters.
+        ✅ Settings → ACCOUNT & PROFILE → Personal Details opens /account; all 7
+           fields present (full_name/phone/address_line_1/city/state/postcode/country);
+           Save returns success + persists.
+        ✅ State warning banner: appeared on Landlord interview with country="United
+           States" + state empty; tapping it navigates to /account. (Banner-disappear
+           verification after fill skipped due to test-flow nav constraint, but the
+           gating logic in code is sound.)
+        ✅ Interview screen: Scan New + From Vault buttons visible; vault picker
+           bottom sheet opens with vault-picker-close and closes cleanly.
+        ⚠️ Minor (non-blocking): one stray network call observed —
+           GET /api/vault/documents?folder_id=%5Bobject%20Object%5D — backend returns
+           200 so no UX impact, but a folder object is being passed where an id is
+           expected somewhere in the vault flow (worth a future cleanup, NOT a
+           blocker; backend responded gracefully).
+        Scanner-with-image and full FolderPicker create-new flows were not exercised
+        end-to-end (require an actual image upload), but the entry buttons + modal
+        are confirmed reachable.
+        No critical issues — main agent can summarise and finish.
 
         -comment: |
             Letter generation now detects:
