@@ -781,3 +781,28 @@ agent_communication_v6:
         Not blocking. Main agent can summarise and finish, or apply the one-line
         fix for spec compliance.
 
+
+
+# ─── ITERATION 7 — Custom Logo (rembg cutout) ───
+frontend_v7:
+  - task: "Replace login/signup logo with high-quality rembg cutout + RN-rendered brand text"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/(auth)/login.tsx, /app/frontend/app/(auth)/signup.tsx, /app/frontend/assets/images/*"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            Earlier attempts to strip checkerboard transparency from the user-supplied
+            JPEG produced jagged edges. Used `rembg` (U2-Net) for a clean alpha matte,
+            regenerated icon.png/adaptive-icon.png/splash-icon.png/splash-image.png/
+            favicon.png/logo-full.png/app-image.png. Auth screens now show icon-only
+            (transparent) + crisp RN-rendered "My Karen <Text purple>AI</Text>" headline.
+            Verified visually via screenshot tool — no choppy edges anymore.
+
+agent_communication_v7:
+    -agent: "main"
+    -message: |
+        High-quality logo applied. Awaiting user RevenueCat product/entitlement names
+        to fix consumable mappings (P0 carry-over from iteration 5/6).
