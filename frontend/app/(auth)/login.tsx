@@ -8,6 +8,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
   ActivityIndicator,
   Alert,
   SafeAreaView,
@@ -46,10 +47,11 @@ export default function LoginScreen() {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.kav}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.logoRow}>
-            <View style={styles.logoIcon}>
-              <Ionicons name="shield-checkmark" size={32} color="#7B2FF7" />
-            </View>
-            <Text style={styles.appName}>MY KAREN</Text>
+            <Image
+              source={require('../../assets/images/icon.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
           </View>
           <Text style={styles.tagline}>Your AI-powered advocate</Text>
 
@@ -138,6 +140,7 @@ const styles = StyleSheet.create({
   kav: { flex: 1 },
   scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 48, paddingBottom: 24, justifyContent: 'center' },
   logoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  logoImage: { width: 200, height: 200, marginBottom: 4 },
   logoIcon: {
     width: 52, height: 52, borderRadius: 14,
     backgroundColor: 'rgba(123,47,247,0.15)',
