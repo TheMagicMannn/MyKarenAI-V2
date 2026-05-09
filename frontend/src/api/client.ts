@@ -239,6 +239,51 @@ export const api = {
   deleteFolder: (id: string) =>
     request<{ success: boolean }>(`/api/vault/folders/${id}`, { method: 'DELETE' }),
 
+  // ── Ask MyKaren AI ────────────────────────────────────────────────────────
+  askGetQuota: () =>
+    request<{ used: number; limit: number; remaining: number; tier: string }>('/api/ask/quota'),
+
+  askGetThread: (category: string) =>
+    request<{
+      category: string;
+      title: string;
+      messages: Array<{
+        id: string;
+        role: 'user' | 'assistant';
+        content: string;
+        timestamp: string;
+        citations?: LegalCitation[];
+        jurisdiction_label?: string;
+        is_default_fallback?: boolean;
+        vault_docs_used?: Array<{ id: string; filename: string }>;
+      }>;
+      updated_at: string;
+      quota: { used: number; limit: number; remaining: number; tier: string };
+      auto_vault_docs: Array<{ id: string; filename: string }>;
+    }>(`/api/ask/${category}`),
+
+  askPostQuestion: (category: string, question: string, vault_doc_ids?: string[]) =>
+    request<{
+      user_message: { id: string; role: 'user'; content: string; timestamp: string };
+      assistant_message: {
+        id: string;
+        role: 'assistant';
+        content: string;
+        timestamp: string;
+        citations: LegalCitation[];
+        jurisdiction_label: string;
+        is_default_fallback: boolean;
+        vault_docs_used: Array<{ id: string; filename: string }>;
+      };
+      quota: { used: number; limit: number; remaining: number; tier: string };
+    }>(`/api/ask/${category}`, {
+      method: 'POST',
+      body: JSON.stringify({ question, vault_doc_ids: vault_doc_ids || [] }),
+    }),
+
+  askClearThread: (category: string) =>
+    request<{ success: boolean }>(`/api/ask/${category}`, { method: 'DELETE' }),
+
   // ── Profile ───────────────────────────────────────────────────────────────
   getProfile: () =>
     request<{

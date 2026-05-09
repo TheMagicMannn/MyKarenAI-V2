@@ -29,6 +29,7 @@ from services.landlord_composer import (
     build_user_message as build_landlord_user_message,
     check_grounding as check_landlord_grounding,
 )
+from services import ask_chat as ask_service
 
 # MongoDB
 MONGO_URL = os.environ["MONGO_URL"]
@@ -1762,6 +1763,76 @@ async def extract_document(req: DocumentExtractRequest, current_user=Depends(get
 @api_router.get("/")
 async def root():
     return {"message": "MyKaren API running"}
+
+
+# ─── Ask MyKaren AI — category-grounded chat ────────────────────────────────
+class AskQuestionRequest(BaseModel):
+    question: str
+    vault_doc_ids: List[str] = []
+
+
+@api_router.get("/ask/quota")
+async def ask_get_quota(current_user=Depends(get_current_user)):
+    """Read-only quota snapshot for the Ask AI feature."""
+    return await ask_service.get_quota_snapshot(current_user)
+
+
+@api_router.get("/ask/{category}")
+async def ask_get_thread(category: str, current_user=Depends(get_current_user)):
+    """Fetch the rolling thread for a (user, category)."""
+    user_id = current_user["_id"]
+    thread = await ask_service.get_thread(db, user_id, category)
+    quota = await ask_service.get_quota_snapshot(current_user)
+    # Surface what vault docs would be auto-attached, so the UI can show them.
+    auto_docs = await ask_service.fetch_auto_vault_docs(db, user_id, category, limit=4)
+    return {
+        **thread,
+        "quota": quota,
+        "auto_vault_docs": [
+            {"id": d["id"], "filename": d["filename"]} for d in auto_docs
+        ],
+    }
+
+
+@api_router.post("/ask/{category}")
+async def ask_post_question(
+    category: str,
+    req: AskQuestionRequest,
+    current_user=Depends(get_current_user),
+):
+    """Send a question to the AI advisor for this category."""
+    if not (req.question or "").strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    try:
+        result = await ask_service.ask_question(
+            db,
+            current_user,
+            category,
+            req.question,
+            explicit_doc_ids=req.vault_doc_ids or None,
+            use_auto_vault=True,
+        )
+        return result
+    except ValueError as e:
+        msg = str(e)
+        if msg == "quota_exceeded":
+            raise HTTPException(
+                status_code=402,
+                detail="You've used all 25 free questions this month. Upgrade to PRO for unlimited.",
+            )
+        if msg == "empty_question":
+            raise HTTPException(status_code=400, detail="Question cannot be empty.")
+        raise HTTPException(status_code=400, detail=msg)
+    except Exception as e:
+        logger.error(f"ask endpoint error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get an answer. Please try again.")
+
+
+@api_router.delete("/ask/{category}")
+async def ask_clear_thread(category: str, current_user=Depends(get_current_user)):
+    """Clear the rolling thread for this category."""
+    await ask_service.clear_thread(db, current_user["_id"], category)
+    return {"ok": True, "category": category}
 
 
 app.include_router(api_router)
