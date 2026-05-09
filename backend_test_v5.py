@@ -12,7 +12,7 @@ import uuid
 import time
 import requests
 
-BASE = os.environ.get("BACKEND_URL") or "https://consumer-advocate-1.preview.emergentagent.com"
+BASE = os.environ.get("BACKEND_URL") or "https://ai-advocate-3.preview.emergentagent.com"
 API = f"{BASE}/api"
 
 TEST_EMAIL = "test@mykaren.com"

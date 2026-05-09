@@ -10,7 +10,7 @@ import base64
 import json
 import requests
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://0760a08d-896c-4b1f-a1d9-5fda184ff33e.preview.emergentagent.com")
+BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://ai-advocate-3.preview.emergentagent.com")
 API = f"{BASE_URL}/api"
 
 results = []

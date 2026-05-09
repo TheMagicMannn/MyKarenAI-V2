@@ -12,7 +12,7 @@ import requests
 
 BASE_URL = os.environ.get(
     "EXPO_PUBLIC_BACKEND_URL",
-    "https://consumer-advocate-1.preview.emergentagent.com",
+    "https://ai-advocate-3.preview.emergentagent.com",
 )
 API = f"{BASE_URL}/api"
 

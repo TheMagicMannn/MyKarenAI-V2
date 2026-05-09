@@ -3,7 +3,7 @@ import os
 import sys
 import requests
 
-BASE = os.environ.get("BACKEND_URL", "https://consumer-advocate-1.preview.emergentagent.com").rstrip("/") + "/api"
+BASE = os.environ.get("BACKEND_URL", "https://ai-advocate-3.preview.emergentagent.com").rstrip("/") + "/api"
 EMAIL = "test@mykaren.com"
 PWD = "Test1234!"
 
