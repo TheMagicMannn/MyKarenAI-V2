@@ -43,7 +43,7 @@ export default function SignupScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.logoRow}>
             <Image
-              source={require('../../assets/images/icon.png')}
+              source={require('../../assets/images/logo-full.png')}
               style={styles.logoImage}
               resizeMode="contain"
             />
