@@ -107,20 +107,35 @@ export default function VaultUploadScreen() {
     H.tap();
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: [
-          'application/pdf',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'application/msword',
-          'application/vnd.ms-excel',
-        ],
+        // Use '*/*' and validate by extension. iOS uses UTIs and MIME-array matching is unreliable.
+        type: '*/*',
         copyToCacheDirectory: true,
+        multiple: false,
       });
       if (result.canceled || !result.assets?.[0]) return;
 
       const asset = result.assets[0];
       const sizeMB = (asset.size || 0) / (1024 * 1024);
       setFileSize(asset.size || 0);
+
+      // Validate type by extension/mime
+      const name = (asset.name || '').toLowerCase();
+      const mime = (asset.mimeType || '').toLowerCase();
+      const isPDF = mime.includes('pdf') || name.endsWith('.pdf');
+      const isDOCX = mime.includes('word') || mime.includes('officedocument.wordprocessingml') ||
+                     name.endsWith('.docx') || name.endsWith('.doc');
+      const isXLSX = mime.includes('excel') || mime.includes('spreadsheetml') ||
+                     name.endsWith('.xlsx') || name.endsWith('.xls');
+      const isImage = mime.startsWith('image/') || /\.(png|jpe?g|heic|heif|webp)$/i.test(name);
+      const isText = mime.startsWith('text/') || /\.(txt|md|csv|rtf)$/i.test(name);
+
+      if (!isPDF && !isDOCX && !isXLSX && !isImage && !isText) {
+        Alert.alert(
+          'Unsupported File',
+          'Please pick a PDF, Word (.docx), Excel (.xlsx), text, or image file.'
+        );
+        return;
+      }
 
       // Reject huge files early
       if (sizeMB > 25) {
@@ -133,25 +148,69 @@ export default function VaultUploadScreen() {
 
       setStage('processing');
       setProgressStep({ phase: 'reading', pct: 10, label: `Reading "${asset.name}"...` });
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
 
-      let fileType = 'other';
-      const mimeType = asset.mimeType || '';
-      const name = asset.name || '';
-      if (mimeType.includes('pdf') || name.endsWith('.pdf')) fileType = 'pdf';
-      else if (mimeType.includes('word') || name.endsWith('.docx') || name.endsWith('.doc')) fileType = 'docx';
-      else if (mimeType.includes('excel') || name.endsWith('.xlsx') || name.endsWith('.xls')) fileType = 'xlsx';
+      // Robust base64 read: try FileSystem first, fall back to fetch->blob->FileReader.
+      const base64 = await readFileAsBase64(asset.uri);
+      if (!base64) {
+        throw new Error('Empty file content');
+      }
+
+      const fileType = isPDF ? 'pdf' : isDOCX ? 'docx' : isXLSX ? 'xlsx' : isImage ? 'image' : 'other';
 
       setFileInfo({ uri: asset.uri, base64, type: fileType, name: asset.name || 'Document' });
       setDocName(asset.name?.replace(/\.[^.]+$/, '') || '');
       setProgressStep({ phase: 'reading', pct: 30, label: 'File ready — review before analyzing' });
       setStage('preview');
     } catch (e: any) {
+      console.warn('[vault-upload] pickFile error:', e?.message || e);
       H.error();
-      Alert.alert('Error', 'Could not read the file. Please try again.');
+      Alert.alert(
+        'Could not read file',
+        e?.message ? `Reason: ${e.message}\n\nTip: try saving the file to "On My iPhone" or "Files" first.` :
+        'Please try again. If this keeps happening, save the file to your Files app first and retry.'
+      );
       setStage('pick');
+    }
+  }
+
+  // Read any local URI as base64. Tries the fast FS API first, then falls back to
+  // fetch+FileReader (works for content://, file://, ph:// and other tricky URIs).
+  async function readFileAsBase64(uri: string): Promise<string> {
+    // Decode URI in case the OS gave us percent-encoded spaces etc.
+    const tryUris = [uri];
+    try {
+      const decoded = decodeURI(uri);
+      if (decoded !== uri) tryUris.push(decoded);
+    } catch {}
+
+    for (const u of tryUris) {
+      try {
+        const b64 = await FileSystem.readAsStringAsync(u, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        if (b64 && b64.length > 0) return b64;
+      } catch (err) {
+        // continue to next strategy
+      }
+    }
+
+    // Fallback: fetch the URI as a blob and convert via FileReader.
+    try {
+      const resp = await fetch(uri);
+      const blob = await resp.blob();
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+        reader.onloadend = () => {
+          const result = reader.result as string;
+          // result is "data:<mime>;base64,<DATA>"
+          const idx = result.indexOf('base64,');
+          resolve(idx >= 0 ? result.slice(idx + 7) : result);
+        };
+        reader.readAsDataURL(blob);
+      });
+    } catch (err: any) {
+      throw new Error(err?.message || 'File could not be opened');
     }
   }
 
