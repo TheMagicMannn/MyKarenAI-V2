@@ -1,3 +1,102 @@
+# ─── ITERATION 5 — Edit/Regenerate, Custody Persist, Delete Account ───
+backend_v5:
+  - task: "Custody chat persisted to MongoDB + sessions list/messages/delete"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            POST /api/custody/chat now creates/updates a doc in `custody_sessions`
+            and inserts user+assistant messages in `custody_messages`. Supports
+            consumer + family tiers (was family-only). New endpoints:
+            GET /api/custody/sessions, GET /api/custody/sessions/{id}/messages,
+            DELETE /api/custody/sessions/{id}.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            All 12 sub-checks PASS in /app/backend_test_v5.py.
+            ✓ A1 POST /subscription/update {plan:"consumer"} → 200, tier=consumer.
+            ✓ A2 POST /custody/chat (no session_id) → 200 with reply + session_id.
+            ✓ A3 GET /custody/sessions returns new session with title="What is
+              joint custody?" and message_count=2.
+            ✓ A4 POST /custody/chat with same session_id → 200, same session_id
+              echoed back.
+            ✓ A5 message_count incremented to 4 after second turn.
+            ✓ A6 GET /custody/sessions/{id}/messages → 4 messages with roles
+              alternating [user, assistant, user, assistant], all content non-empty.
+            ✓ A7 GET /custody/sessions/fake-id/messages → 404.
+            ✓ A8 New session via POST /custody/chat → 200 with new session_id.
+            ✓ A9 DELETE /custody/sessions/{sid2} → 200 {"success": true}.
+            ✓ A10 GET messages of deleted session → 404 (cascade delete works).
+            ✓ A11 POST /custody/chat without auth → 401.
+            ✓ A12 After POST /subscription/update {plan:"free"}, custody chat → 402
+              "Family Plan required for Custody Copilot". Tier gating correct.
+
+  - task: "Letter Edit + Regenerate endpoints"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            PATCH /api/letters/{id} updates letter_text in place AND syncs the
+            mirrored vault_documents entry (if letter was saved to a folder).
+            POST /api/letters/{id}/regenerate reuses original form_data, accepts
+            extra_instructions + attached_vault_doc_ids overrides, costs 1 credit
+            for free users.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            All 8 sub-checks PASS in /app/backend_test_v5.py.
+            ✓ B1 Consumer plan + POST /credits/add → letter_credits=10 (>=3).
+            ✓ B2 POST /letters/generate (flight category, BA999, delayed 6h) → 200
+              with id and letter_text length 1694.
+            ✓ B3 PATCH /letters/{id} {letter_text:"MANUALLY EDITED LETTER BODY\nLine 2"}
+              → 200 {"success": true}.
+            ✓ B4 GET /letters/{id} → letter_text exactly equals manual text.
+            ✓ B5 PATCH with whitespace-only letter_text → 400 (empty rejected after
+              .strip()).
+            ✓ B6 PATCH /letters/fake-id → 404.
+            ✓ B7 POST /letters/{id}/regenerate {extra_instructions:"Make it shorter
+              and firmer"} → 200, returns NEW letter id (different from original)
+              with non-empty letter_text length 1163.
+            ✓ B8 GET /letters/history contains BOTH the original letter (with
+              manually edited body intact) AND the new regenerated letter.
+
+  - task: "DELETE /api/users/me — full account erasure"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+            Deletes user + all letters + vault_documents + vault_folders +
+            custody_sessions + custody_messages owned by them. Returns counts.
+        -working: true
+        -agent: "testing"
+        -comment: |
+            All 8 sub-checks PASS in /app/backend_test_v5.py.
+            ✓ C1 Registered disposable_<rand>@test.com / DisposablePwd123! → 200,
+              token captured.
+            ✓ C2 Upgraded to consumer; saved 1 vault doc (lease_agreement),
+              created 1 custom folder ("Personal Stuff"), generated 1 flight
+              letter, sent 1 custody chat — all 200.
+            ✓ C3 DELETE /api/users/me → 200 with deleted counts:
+              {letters:1, vault_documents:1, vault_folders:1,
+               custody_sessions:1, custody_messages:2}. All non-zero as required.
+            ✓ C4 GET /api/auth/me with same token → 401 (user truly gone, JWT
+              still valid format-wise but user record missing).
+            ✓ C5 POST /api/auth/login-json with disposable creds → 401.
+            Full GDPR right-to-erasure pipeline working end-to-end.
+
+
 #====================================================================================================
 # START - Testing Protocol - DO NOT EDIT OR REMOVE THIS SECTION
 #====================================================================================================

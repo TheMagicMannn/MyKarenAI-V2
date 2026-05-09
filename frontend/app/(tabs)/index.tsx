@@ -68,7 +68,7 @@ export default function HomeScreen() {
 
   function handleCategoryPress(cat: Category) {
     if (cat.key === 'custody') {
-      if (user?.subscription_tier !== 'family') {
+      if (!['family', 'consumer'].includes(user?.subscription_tier || '')) {
         router.push('/paywall');
         return;
       }

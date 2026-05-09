@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/api/client';
 import { COLORS } from '../../src/constants';
+import H from '../../src/utils/haptics';
 
 export default function SettingsScreen() {
   const { user, logout, refreshUser } = useAuth();
@@ -21,15 +22,61 @@ export default function SettingsScreen() {
     : 'Free Plan';
 
   async function handleLogout() {
+    H.warning();
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign Out', style: 'destructive', onPress: async () => {
           await logout();
-          router.replace('/(auth)/login');
-        },
+        }
       },
     ]);
+  }
+
+  async function handleDeleteAccount() {
+    H.warning();
+    Alert.alert(
+      '⚠️ Delete Your Account?',
+      'This permanently deletes your profile, letters, vault documents, folders, and chat history. This action CANNOT be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Final Confirmation',
+              'Tap "DELETE FOREVER" below to permanently erase your account and all data.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'DELETE FOREVER',
+                  style: 'destructive',
+                  onPress: async () => {
+                    setLoading(true);
+                    try {
+                      const result = await api.deleteAccount();
+                      H.success();
+                      const total = Object.values(result.deleted || {}).reduce((a, b) => a + b, 0);
+                      Alert.alert(
+                        'Account Deleted',
+                        `${total} record${total !== 1 ? 's' : ''} permanently removed. We're sorry to see you go.`,
+                        [{ text: 'OK', onPress: async () => { await logout(); } }]
+                      );
+                    } catch (e: any) {
+                      H.error();
+                      Alert.alert('Error', e.message || 'Could not delete account.');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }
+                }
+              ]
+            );
+          }
+        },
+      ]
+    );
   }
 
   async function handleAddCredits() {
@@ -165,6 +212,18 @@ export default function SettingsScreen() {
             icon="log-out-outline"
             label="Sign Out"
             onPress={handleLogout}
+            color={COLORS.error}
+          />
+        </View>
+
+        <Text style={[styles.sectionHeader, { color: COLORS.error }]}>DANGER ZONE</Text>
+        <View style={[styles.section, { borderColor: 'rgba(255,69,58,0.3)', borderWidth: 1 }]}>
+          <SettingsRow
+            testId="delete-account-button"
+            icon="trash-outline"
+            label="Delete My Account"
+            subtitle="Permanently delete your account and all data"
+            onPress={handleDeleteAccount}
             color={COLORS.error}
           />
         </View>

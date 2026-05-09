@@ -69,6 +69,53 @@ export const api = {
       saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
     }>(`/api/letters/${id}`),
 
+  updateLetter: (id: string, letter_text: string) =>
+    request<{ success: boolean }>(`/api/letters/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ letter_text }),
+    }),
+
+  regenerateLetter: (
+    id: string,
+    form_data: Record<string, string> = {},
+    extra_instructions = '',
+    attached_vault_doc_ids: string[] = [],
+  ) =>
+    request<{
+      id: string; category: string; title: string;
+      letter_text: string; created_at: string; form_data: Record<string, string>;
+      saved_to_folder_id?: string | null; saved_to_folder_name?: string | null;
+    }>(`/api/letters/${id}/regenerate`, {
+      method: 'POST',
+      body: JSON.stringify({ form_data, extra_instructions, attached_vault_doc_ids }),
+    }),
+
+  // Account
+  deleteAccount: () =>
+    request<{ success: boolean; deleted: Record<string, number> }>('/api/users/me', {
+      method: 'DELETE',
+    }),
+
+  // Custody chat persistence
+  custodyChat: (message: string, session_id?: string) =>
+    request<{ reply: string; session_id: string }>('/api/custody/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message, session_id }),
+    }),
+
+  getCustodySessions: () =>
+    request<Array<{ id: string; title: string; created_at: string; updated_at: string; message_count: number }>>(
+      '/api/custody/sessions'
+    ),
+
+  getCustodyMessages: (session_id: string) =>
+    request<Array<{ id: string; role: 'user' | 'assistant'; content: string; created_at: string }>>(
+      `/api/custody/sessions/${session_id}/messages`
+    ),
+
+  deleteCustodySession: (session_id: string) =>
+    request<{ success: boolean }>(`/api/custody/sessions/${session_id}`, { method: 'DELETE' }),
+
   custodyChat: (message: string, sessionId?: string) =>
     request<{ reply: string; session_id: string }>('/api/custody/chat', {
       method: 'POST', body: JSON.stringify({ message, session_id: sessionId }),

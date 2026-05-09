@@ -1,22 +1,33 @@
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, SafeAreaView,
-  ScrollView, Share, Platform, ActivityIndicator,
+  ScrollView, Share, Platform, ActivityIndicator, Modal,
+  TextInput, KeyboardAvoidingView, Alert,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { api } from '../../src/api/client';
 import { COLORS, CATEGORY_COLORS, CATEGORY_LABELS } from '../../src/constants';
+import H from '../../src/utils/haptics';
 
 export default function LetterPreviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const qc = useQueryClient();
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  const [editVisible, setEditVisible] = useState(false);
+  const [editText, setEditText] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [regenVisible, setRegenVisible] = useState(false);
+  const [regenInstructions, setRegenInstructions] = useState('');
+  const [regenerating, setRegenerating] = useState(false);
 
   const { data: letter, isLoading, error } = useQuery({
     queryKey: ['letter', id],
@@ -26,6 +37,7 @@ export default function LetterPreviewScreen() {
 
   async function handleCopy() {
     if (!letter) return;
+    H.tap();
     await Clipboard.setStringAsync(letter.letter_text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -33,6 +45,7 @@ export default function LetterPreviewScreen() {
 
   async function handleShare() {
     if (!letter) return;
+    H.tap();
     await Share.share({
       message: letter.letter_text,
       title: letter.title,
@@ -41,6 +54,7 @@ export default function LetterPreviewScreen() {
 
   async function handleExportPdf() {
     if (!letter) return;
+    H.tap();
     setExporting(true);
     try {
       const safeText = letter.letter_text
@@ -48,60 +62,109 @@ export default function LetterPreviewScreen() {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/\n/g, '<br/>');
-
-      const categoryLabel = CATEGORY_LABELS[letter.category] || letter.category;
-      const dateStr = new Date().toLocaleDateString('en-GB', {
-        day: '2-digit', month: 'long', year: 'numeric',
-      });
-
       const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { font-family: 'Georgia', 'Times New Roman', serif; font-size: 12pt; line-height: 1.7; margin: 60px; color: #1a1a1a; }
-    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; padding-bottom: 16px; border-bottom: 2px solid #7B2FF7; }
-    .app-name { font-size: 18pt; font-weight: bold; color: #7B2FF7; letter-spacing: 2px; }
-    .date { font-size: 10pt; color: #666; }
-    .category-badge { display: inline-block; background: #f0e8ff; color: #7B2FF7; padding: 4px 14px; border-radius: 20px; font-size: 10pt; font-weight: bold; margin-bottom: 24px; }
-    .letter-body { white-space: pre-wrap; word-wrap: break-word; font-size: 11.5pt; line-height: 1.8; }
-    .disclaimer { margin-top: 40px; padding-top: 14px; border-top: 1px solid #ddd; font-size: 8.5pt; color: #999; font-style: italic; }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div class="app-name">MY KAREN</div>
-    <div class="date">Generated: ${dateStr}</div>
-  </div>
-  <div class="category-badge">${categoryLabel}</div>
-  <div class="letter-body">${safeText}</div>
-  <div class="disclaimer">
-    MyKaren is a self-help tool, not a law firm. This document does not constitute legal advice.
-    Always consult a qualified lawyer for your specific situation. MyKaren.app
-  </div>
-</body>
-</html>
-      `;
-
-      const { uri } = await Print.printToFileAsync({ html, base64: false });
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="UTF-8"/>
+          <style>
+            @page { margin: 1in; }
+            body { font-family: -apple-system, Helvetica, Arial, sans-serif; font-size: 12pt; line-height: 1.5; color: #000; }
+            h1 { font-size: 16pt; margin-bottom: 0.6in; }
+            .body { white-space: pre-wrap; }
+            .footer { margin-top: 0.6in; font-size: 9pt; color: #888; border-top: 1px solid #ddd; padding-top: 8pt; }
+          </style>
+        </head>
+        <body>
+          <h1>${letter.title}</h1>
+          <div class="body">${safeText}</div>
+          <div class="footer">Generated with MyKaren — Self-help tool, not a law firm. Not legal advice.</div>
+        </body>
+        </html>`;
+      const { uri } = await Print.printToFileAsync({ html });
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(uri, {
+          UTI: 'com.adobe.pdf',
           mimeType: 'application/pdf',
           dialogTitle: `Share ${letter.title}`,
-          UTI: 'com.adobe.pdf',
         });
-      } else {
+      } else if (Platform.OS === 'web') {
         await Share.share({ url: uri, title: letter.title });
-      }
-    } catch (e: any) {
-      // Web fallback — print to browser
-      if (Platform.OS === 'web') {
+      } else {
         await Share.share({ message: letter.letter_text, title: letter.title });
       }
+      H.success();
+    } catch (e: any) {
+      H.error();
+      Alert.alert('Export Failed', e.message || 'Could not export PDF.');
     } finally {
       setExporting(false);
+    }
+  }
+
+  function openEdit() {
+    if (!letter) return;
+    H.tap();
+    setEditText(letter.letter_text);
+    setEditVisible(true);
+  }
+
+  async function saveEdit() {
+    if (!letter) return;
+    if (!editText.trim()) {
+      Alert.alert('Empty letter', 'Letter text cannot be empty.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await api.updateLetter(letter.id, editText);
+      qc.setQueryData(['letter', id], { ...letter, letter_text: editText });
+      qc.invalidateQueries({ queryKey: ['letterHistory'] });
+      H.success();
+      setEditVisible(false);
+      Alert.alert('Saved ✓', 'Your edits have been saved.');
+    } catch (e: any) {
+      H.error();
+      Alert.alert('Save Failed', e.message || 'Could not save edits.');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function openRegenerate() {
+    if (!letter) return;
+    H.tap();
+    setRegenInstructions('');
+    setRegenVisible(true);
+  }
+
+  async function confirmRegenerate() {
+    if (!letter) return;
+    setRegenerating(true);
+    try {
+      const result = await api.regenerateLetter(
+        letter.id,
+        {}, // keep original form_data; instructions tweak the AI directly
+        regenInstructions.trim()
+      );
+      qc.setQueryData(['letter', result.id], result);
+      qc.invalidateQueries({ queryKey: ['letterHistory'] });
+      H.success();
+      setRegenVisible(false);
+      // Replace current letter view with new one
+      router.replace(`/letter/${result.id}`);
+    } catch (e: any) {
+      H.error();
+      if (e.status === 402) {
+        Alert.alert('Out of Credits', 'You have no letter credits left.', [
+          { text: 'Upgrade', onPress: () => router.push('/paywall') },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+        return;
+      }
+      Alert.alert('Regenerate Failed', e.message || 'Please try again.');
+    } finally {
+      setRegenerating(false);
     }
   }
 
@@ -169,27 +232,51 @@ export default function LetterPreviewScreen() {
         </TouchableOpacity>
         <View style={styles.actionDivider} />
         <TouchableOpacity
-          testID="history-nav-button"
+          testID="edit-letter-button"
           style={styles.actionBtn}
-          onPress={() => router.push('/(tabs)/history')}
+          onPress={openEdit}
           activeOpacity={0.8}
         >
-          <Ionicons name="folder-outline" size={18} color="#FFFFFF" />
-          <Text style={styles.actionText}>History</Text>
+          <Ionicons name="create-outline" size={18} color="#FFFFFF" />
+          <Text style={styles.actionText}>Edit</Text>
         </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={[styles.categoryTag, { backgroundColor: catColor + '22' }]}>
-          <View style={[styles.categoryDot, { backgroundColor: catColor }]} />
-          <Text style={[styles.categoryText, { color: catColor }]}>
-            {CATEGORY_LABELS[letter.category] || letter.category}
-          </Text>
+        <View style={styles.tagRow}>
+          <View style={[styles.categoryTag, { backgroundColor: catColor + '22' }]}>
+            <View style={[styles.categoryDot, { backgroundColor: catColor }]} />
+            <Text style={[styles.categoryText, { color: catColor }]}>
+              {CATEGORY_LABELS[letter.category] || letter.category}
+            </Text>
+          </View>
+          {letter.saved_to_folder_name && (
+            <View style={styles.folderTag}>
+              <Ionicons name="folder" size={11} color={COLORS.primary} />
+              <Text style={styles.folderTagText} numberOfLines={1}>
+                Saved to {letter.saved_to_folder_name}
+              </Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.letterCard} testID="letter-content">
           <Text style={styles.letterText} selectable>{letter.letter_text}</Text>
         </View>
+
+        <TouchableOpacity
+          testID="regenerate-letter-button"
+          style={styles.regenBtn}
+          onPress={openRegenerate}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="refresh-circle-outline" size={20} color={COLORS.primary} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.regenTitle}>Regenerate with changes</Text>
+            <Text style={styles.regenSub}>Tell AI what to change — costs 1 credit</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={COLORS.textTertiary} />
+        </TouchableOpacity>
 
         <View style={styles.disclaimerBox}>
           <Ionicons name="shield-outline" size={14} color={COLORS.textTertiary} />
@@ -197,15 +284,92 @@ export default function LetterPreviewScreen() {
             MyKaren is a self-help tool, not a law firm. This letter is not legal advice. Consult a qualified lawyer for your specific situation.
           </Text>
         </View>
-
-        <View style={styles.tipsCard}>
-          <Text style={styles.tipsTitle}>Next Steps</Text>
-          <Text style={styles.tipItem}>1. Review and personalise the letter with your specific details</Text>
-          <Text style={styles.tipItem}>2. Send via recorded/tracked mail or email</Text>
-          <Text style={styles.tipItem}>3. Keep a copy for your records</Text>
-          <Text style={styles.tipItem}>4. Follow up if no response within 14 days</Text>
-        </View>
       </ScrollView>
+
+      {/* Edit Letter Modal */}
+      <Modal visible={editVisible} animationType="slide" onRequestClose={() => setEditVisible(false)}>
+        <SafeAreaView style={styles.modalSafe}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity testID="cancel-edit-letter" onPress={() => setEditVisible(false)} hitSlop={{top:10,bottom:10,left:10,right:10}}>
+              <Text style={styles.modalCancel}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Edit Letter</Text>
+            <TouchableOpacity
+              testID="save-edit-letter"
+              onPress={saveEdit}
+              disabled={savingEdit}
+              hitSlop={{top:10,bottom:10,left:10,right:10}}
+            >
+              {savingEdit
+                ? <ActivityIndicator size="small" color={COLORS.primary} />
+                : <Text style={[styles.modalSave]}>Save</Text>
+              }
+            </TouchableOpacity>
+          </View>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ flex: 1 }}
+          >
+            <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+              <TextInput
+                testID="edit-letter-textarea"
+                value={editText}
+                onChangeText={setEditText}
+                multiline
+                style={styles.editTextarea}
+                textAlignVertical="top"
+                placeholder="Letter body..."
+                placeholderTextColor={COLORS.textTertiary}
+              />
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Regenerate Modal */}
+      <Modal visible={regenVisible} transparent animationType="fade" onRequestClose={() => setRegenVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.regenOverlay}>
+          <View style={styles.regenCard}>
+            <View style={styles.regenIconCircle}>
+              <Ionicons name="refresh" size={28} color={COLORS.primary} />
+            </View>
+            <Text style={styles.regenCardTitle}>Regenerate Letter</Text>
+            <Text style={styles.regenCardSub}>
+              Optional: tell the AI what to change (e.g. "make it more formal", "add a paragraph about deadlines"). Leave blank to regenerate as-is.
+            </Text>
+            <TextInput
+              testID="regenerate-instructions-input"
+              value={regenInstructions}
+              onChangeText={setRegenInstructions}
+              multiline
+              placeholder="Make the tone firmer / shorten to 1 page / focus on refund..."
+              placeholderTextColor={COLORS.textTertiary}
+              style={styles.regenInput}
+              textAlignVertical="top"
+            />
+            <View style={styles.regenActions}>
+              <TouchableOpacity
+                style={styles.regenCancel}
+                onPress={() => setRegenVisible(false)}
+                disabled={regenerating}
+              >
+                <Text style={styles.regenCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="confirm-regenerate-button"
+                style={[styles.regenConfirm, regenerating && { opacity: 0.6 }]}
+                onPress={confirmRegenerate}
+                disabled={regenerating}
+              >
+                {regenerating
+                  ? <ActivityIndicator size="small" color="#fff" />
+                  : <Text style={styles.regenConfirmText}>Regenerate</Text>
+                }
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -217,48 +381,95 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 12,
     borderBottomWidth: 1, borderBottomColor: COLORS.border,
   },
-  backBtn: { width: 36, height: 36, justifyContent: 'center' },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700', color: '#FFFFFF', marginHorizontal: 8 },
+  backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
   actionBar: {
-    flexDirection: 'row', backgroundColor: COLORS.bgSecondary,
+    flexDirection: 'row', alignItems: 'stretch',
+    paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: COLORS.bgSecondary,
+  },
+  actionBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 10, gap: 3 },
+  actionText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  actionDivider: { width: 1, backgroundColor: COLORS.border, marginVertical: 8 },
+
+  scroll: { padding: 16, paddingBottom: 60 },
+  tagRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' },
+  categoryTag: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, alignSelf: 'flex-start',
+  },
+  categoryDot: { width: 7, height: 7, borderRadius: 3.5 },
+  categoryText: { fontSize: 12, fontWeight: '700' },
+  folderTag: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: 'rgba(123,47,247,0.15)',
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12,
+    maxWidth: 220,
+  },
+  folderTagText: { fontSize: 11, color: COLORS.primary, fontWeight: '600' },
+
+  letterCard: {
+    backgroundColor: COLORS.bgSecondary, borderRadius: 14, padding: 18,
+    borderWidth: 1, borderColor: COLORS.border, marginBottom: 14,
+  },
+  letterText: { color: '#FFFFFF', fontSize: 14, lineHeight: 22 },
+
+  regenBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: 'rgba(123,47,247,0.1)',
+    borderWidth: 1, borderColor: 'rgba(123,47,247,0.4)',
+    borderRadius: 12, padding: 14, marginBottom: 14,
+  },
+  regenTitle: { fontSize: 14, fontWeight: '700', color: COLORS.primary },
+  regenSub: { fontSize: 11, color: COLORS.textSecondary, marginTop: 2 },
+
+  disclaimerBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', paddingHorizontal: 4 },
+  disclaimerText: { flex: 1, fontSize: 11, color: COLORS.textTertiary, lineHeight: 16 },
+
+  // Edit modal
+  modalSafe: { flex: 1, backgroundColor: COLORS.bg },
+  modalHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 16, paddingVertical: 14,
     borderBottomWidth: 1, borderBottomColor: COLORS.border,
   },
-  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6 },
-  actionText: { fontSize: 13, fontWeight: '600', color: '#FFFFFF' },
-  actionDivider: { width: 1, backgroundColor: COLORS.border },
-  scroll: { padding: 16, paddingBottom: 40 },
-  categoryTag: {
-    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
-    borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6, marginBottom: 16, gap: 6,
-  },
-  categoryDot: { width: 8, height: 8, borderRadius: 4 },
-  categoryText: { fontSize: 13, fontWeight: '600' },
-  letterCard: {
-    backgroundColor: '#FFFFFF', borderRadius: 12, padding: 20, marginBottom: 16,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15, shadowRadius: 6, elevation: 4,
-  },
-  letterText: {
-    fontSize: 14, color: '#1A1A2E', lineHeight: 22,
-    fontFamily: Platform.OS === 'ios' ? 'Courier New' : 'monospace',
-  },
-  disclaimerBox: {
-    flexDirection: 'row', gap: 6, alignItems: 'flex-start',
-    backgroundColor: COLORS.bgTertiary, borderRadius: 10, padding: 12, marginBottom: 16,
-  },
-  disclaimerText: { flex: 1, fontSize: 11, color: COLORS.textTertiary, lineHeight: 16 },
-  tipsCard: {
-    backgroundColor: COLORS.bgSecondary, borderRadius: 12, padding: 16,
+  modalCancel: { color: COLORS.textSecondary, fontSize: 15 },
+  modalTitle: { fontSize: 17, fontWeight: '700', color: '#FFFFFF' },
+  modalSave: { color: COLORS.primary, fontSize: 15, fontWeight: '700' },
+  editTextarea: {
+    minHeight: 400,
+    backgroundColor: COLORS.bgSecondary, borderRadius: 12,
     borderWidth: 1, borderColor: COLORS.border,
+    color: '#FFFFFF', fontSize: 14, lineHeight: 20, padding: 14,
   },
-  tipsTitle: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', marginBottom: 12 },
-  tipItem: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 20, marginBottom: 6 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
-  loadingText: { marginTop: 16, color: COLORS.textSecondary, fontSize: 14 },
-  errorText: { marginTop: 12, fontSize: 16, fontWeight: '600', color: '#FFFFFF' },
-  backFallback: {
-    marginTop: 16, backgroundColor: COLORS.primary,
-    borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12,
+
+  // Regenerate modal
+  regenOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', padding: 24 },
+  regenCard: {
+    backgroundColor: COLORS.bgSecondary, borderRadius: 18, padding: 22,
   },
-  backFallbackText: { color: '#FFFFFF', fontWeight: '700' },
+  regenIconCircle: {
+    alignSelf: 'center',
+    width: 64, height: 64, borderRadius: 18,
+    backgroundColor: 'rgba(123,47,247,0.18)',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 12,
+  },
+  regenCardTitle: { fontSize: 19, fontWeight: '700', color: '#FFFFFF', textAlign: 'center', marginBottom: 8 },
+  regenCardSub: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center', lineHeight: 19, marginBottom: 14 },
+  regenInput: {
+    minHeight: 90, maxHeight: 160,
+    backgroundColor: COLORS.bg, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border,
+    paddingHorizontal: 12, paddingVertical: 12, color: '#FFFFFF', fontSize: 14, marginBottom: 16,
+  },
+  regenActions: { flexDirection: 'row', gap: 10 },
+  regenCancel: { flex: 1, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  regenCancelText: { color: COLORS.textSecondary, fontWeight: '600', fontSize: 14 },
+  regenConfirm: { flex: 1, backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  regenConfirmText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40, gap: 14 },
+  loadingText: { color: COLORS.textSecondary, fontSize: 14 },
+  errorText: { color: COLORS.error, fontSize: 16, fontWeight: '600' },
+  backFallback: { paddingHorizontal: 22, paddingVertical: 11, backgroundColor: COLORS.primary, borderRadius: 11, marginTop: 6 },
+  backFallbackText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });

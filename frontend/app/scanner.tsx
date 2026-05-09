@@ -13,6 +13,7 @@ import { useScannerStore } from '../src/store/scannerStore';
 import { api } from '../src/api/client';
 import FolderPicker, { Folder } from '../src/components/FolderPicker';
 import { COLORS, CATEGORY_LABELS } from '../src/constants';
+import H from '../src/utils/haptics';
 
 type Stage = 'pick' | 'preview' | 'processing' | 'results';
 
@@ -43,9 +44,10 @@ export default function ScannerScreen() {
   const qc = useQueryClient();
 
   const [stage, setStage] = useState<Stage>('pick');
-  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [imageUris, setImageUris] = useState<string[]>([]);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [processingProgress, setProcessingProgress] = useState<{ current: number; total: number } | null>(null);
   const [saveModalVisible, setSaveModalVisible] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [savingToVault, setSavingToVault] = useState(false);
@@ -82,6 +84,7 @@ export default function ScannerScreen() {
   async function pickImage(source: 'camera' | 'gallery') {
     const ok = await requestPermissions(source);
     if (!ok) return;
+    H.tap();
 
     try {
       const result = source === 'camera'
@@ -94,55 +97,106 @@ export default function ScannerScreen() {
             mediaTypes: ['images'],
             quality: 0.9,
             allowsEditing: false,
-            allowsMultipleSelection: false,
+            allowsMultipleSelection: true,
+            selectionLimit: 10,
           });
 
-      if (result.canceled || !result.assets[0]) return;
+      if (result.canceled || !result.assets?.length) return;
 
-      const asset = result.assets[0];
-      setImageUri(asset.uri);
+      const newUris = result.assets.map((a: any) => a.uri);
+      // If we already have images (user adding more pages), append; else set
+      setImageUris((prev) => [...prev, ...newUris].slice(0, 10));
       setStage('preview');
     } catch (e: any) {
       Alert.alert('Error', 'Could not access image. Please try again.');
     }
   }
 
+  function removePage(idx: number) {
+    H.tap();
+    setImageUris((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      if (!next.length) setStage('pick');
+      return next;
+    });
+  }
+
   async function processImage() {
-    if (!imageUri) return;
+    if (!imageUris.length) return;
+    H.press();
     setStage('processing');
     setError(null);
+    setProcessingProgress({ current: 0, total: imageUris.length });
 
     try {
-      // Resize to max 1200px to reduce payload
-      const manipResult = await ImageManipulator.manipulateAsync(
-        imageUri,
-        [{ resize: { width: 1200 } }],
-        { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
-      );
-
-      if (!manipResult.base64) {
-        throw new Error('Failed to encode image');
+      // Process each page sequentially, then merge results
+      const allResults: any[] = [];
+      for (let i = 0; i < imageUris.length; i++) {
+        setProcessingProgress({ current: i + 1, total: imageUris.length });
+        const uri = imageUris[i];
+        const manipResult = await ImageManipulator.manipulateAsync(
+          uri,
+          [{ resize: { width: 1200 } }],
+          { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+        );
+        if (!manipResult.base64) throw new Error('Failed to encode image');
+        const data = await api.extractDocument(
+          manipResult.base64, 'image/jpeg', category || 'other'
+        );
+        allResults.push(data);
       }
 
-      const data = await api.extractDocument(
-        manipResult.base64,
-        'image/jpeg',
-        category || 'other'
-      );
+      // Merge results — concat extracted_text with page markers, dedupe lists
+      const merged: any = {
+        document_type: allResults[0]?.document_type || 'other',
+        summary: allResults[0]?.summary || '',
+        extracted_text: '',
+        key_clauses: [],
+        parties: [],
+        important_dates: [],
+        financial_figures: [],
+      };
+      const seen = { kc: new Set<string>(), pa: new Set<string>(), id: new Set<string>(), ff: new Set<string>() };
+      allResults.forEach((r, idx) => {
+        merged.extracted_text +=
+          (idx > 0 ? `\n\n--- PAGE ${idx + 1} ---\n` : `--- PAGE 1 ---\n`) +
+          (r.extracted_text || '');
+        (r.key_clauses || []).forEach((c: string) => {
+          if (!seen.kc.has(c.toLowerCase())) { seen.kc.add(c.toLowerCase()); merged.key_clauses.push(c); }
+        });
+        (r.parties || []).forEach((p: string) => {
+          if (!seen.pa.has(p.toLowerCase())) { seen.pa.add(p.toLowerCase()); merged.parties.push(p); }
+        });
+        (r.important_dates || []).forEach((d: string) => {
+          if (!seen.id.has(d.toLowerCase())) { seen.id.add(d.toLowerCase()); merged.important_dates.push(d); }
+        });
+        (r.financial_figures || []).forEach((f: string) => {
+          if (!seen.ff.has(f.toLowerCase())) { seen.ff.add(f.toLowerCase()); merged.financial_figures.push(f); }
+        });
+      });
+      // Improve combined summary if multi-page
+      if (allResults.length > 1) {
+        merged.summary = `${allResults.length}-page document. ${merged.summary}`;
+      }
 
-      setResult(data);
+      H.success();
+      setResult(merged);
       setStage('results');
     } catch (e: any) {
+      H.error();
       setError(e.message || 'OCR failed. Please try again with a clearer image.');
       setStage('preview');
+    } finally {
+      setProcessingProgress(null);
     }
   }
 
   function useDocument() {
     if (!result) return;
+    H.tap();
     setScanResult({
       ...result,
-      image_uri: imageUri || undefined,
+      image_uri: imageUris[0] || undefined,
     });
     router.back();
   }
@@ -200,7 +254,7 @@ export default function ScannerScreen() {
   }
 
   function retake() {
-    setImageUri(null);
+    setImageUris([]);
     setResult(null);
     setError(null);
     setStage('pick');
@@ -278,19 +332,58 @@ export default function ScannerScreen() {
           <TouchableOpacity onPress={retake} style={styles.backBtn}>
             <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Review Photo</Text>
+          <Text style={styles.headerTitle}>
+            Review {imageUris.length} Page{imageUris.length !== 1 ? 's' : ''}
+          </Text>
           <View style={{ width: 36 }} />
         </View>
 
         <ScrollView contentContainerStyle={styles.previewContainer}>
-          {imageUri && (
-            <Image
-              testID="document-preview-image"
-              source={{ uri: imageUri }}
-              style={styles.previewImage}
-              resizeMode="contain"
-            />
-          )}
+          <View style={styles.pagesGrid}>
+            {imageUris.map((uri, idx) => (
+              <View key={`${uri}-${idx}`} style={styles.pageTile}>
+                <Image
+                  testID={`document-preview-image-${idx}`}
+                  source={{ uri }}
+                  style={styles.pageTileImage}
+                  resizeMode="cover"
+                />
+                <View style={styles.pageBadge}>
+                  <Text style={styles.pageBadgeText}>{idx + 1}</Text>
+                </View>
+                <TouchableOpacity
+                  testID={`remove-page-${idx}`}
+                  style={styles.removePageBtn}
+                  onPress={() => removePage(idx)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons name="close-circle" size={22} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
+            ))}
+            {imageUris.length < 10 && (
+              <View style={styles.addPageRow}>
+                <TouchableOpacity
+                  testID="add-page-camera"
+                  style={styles.addPageTile}
+                  onPress={() => pickImage('camera')}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="camera-outline" size={26} color={COLORS.primary} />
+                  <Text style={styles.addPageText}>Camera</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  testID="add-page-gallery"
+                  style={styles.addPageTile}
+                  onPress={() => pickImage('gallery')}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="images-outline" size={26} color={COLORS.primary} />
+                  <Text style={styles.addPageText}>Gallery</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
 
           {error && (
             <View style={styles.errorBanner}>
@@ -300,21 +393,25 @@ export default function ScannerScreen() {
           )}
 
           <Text style={styles.previewHint}>
-            Make sure the document text is clearly visible and in focus.
+            {imageUris.length > 1
+              ? `Pages will be processed in order and merged into one document.`
+              : `Add more pages above, or extract this single page.`}
           </Text>
 
           <TouchableOpacity
-            testID="scan-document-button"
+            testID="extract-text-button"
             style={styles.primaryBtn}
             onPress={processImage}
             activeOpacity={0.85}
           >
             <Ionicons name="scan" size={20} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>Extract Text with AI</Text>
+            <Text style={styles.primaryBtnText}>
+              Extract Text with AI ({imageUris.length} page{imageUris.length !== 1 ? 's' : ''})
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity testID="retake-button" style={styles.secondaryBtn} onPress={retake}>
-            <Text style={styles.secondaryBtnText}>Retake Photo</Text>
+            <Text style={styles.secondaryBtnText}>Start Over</Text>
           </TouchableOpacity>
         </ScrollView>
       </SafeAreaView>
@@ -329,12 +426,16 @@ export default function ScannerScreen() {
           <View style={styles.processingIcon}>
             <ActivityIndicator size="large" color={COLORS.primary} />
           </View>
-          <Text style={styles.processingTitle}>Analysing Document...</Text>
-          <Text style={styles.processingSubtitle}>
-            GPT-4o is reading your document and extracting key provisions. This takes 5-15 seconds.
+          <Text style={styles.processingTitle}>
+            {processingProgress
+              ? `Analysing page ${processingProgress.current} of ${processingProgress.total}...`
+              : 'Analysing Document...'}
           </Text>
-          {imageUri && (
-            <Image source={{ uri: imageUri }} style={styles.processingThumb} resizeMode="cover" />
+          <Text style={styles.processingSubtitle}>
+            GPT-4o is reading your document and extracting key provisions. This takes 5-15 seconds per page.
+          </Text>
+          {imageUris[0] && (
+            <Image source={{ uri: imageUris[0] }} style={styles.processingThumb} resizeMode="cover" />
           )}
         </View>
       </SafeAreaView>
@@ -576,8 +677,38 @@ const styles = StyleSheet.create({
   sourceBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
 
   // Preview
-  previewContainer: { padding: 16, alignItems: 'center' },
+  previewContainer: { padding: 16, alignItems: 'stretch' },
   previewImage: { width: '100%', height: 380, borderRadius: 12, marginBottom: 16 },
+  pagesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
+  pageTile: {
+    width: '48%', aspectRatio: 0.75,
+    borderRadius: 12, overflow: 'hidden',
+    borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: COLORS.bgSecondary,
+    position: 'relative',
+  },
+  pageTileImage: { width: '100%', height: '100%' },
+  pageBadge: {
+    position: 'absolute', top: 6, left: 6,
+    backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 12,
+    paddingHorizontal: 8, paddingVertical: 3,
+  },
+  pageBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  removePageBtn: {
+    position: 'absolute', top: 4, right: 4,
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  addPageRow: { flexDirection: 'row', gap: 10, width: '100%' },
+  addPageTile: {
+    flex: 1,
+    aspectRatio: 1.4,
+    borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: COLORS.primary,
+    backgroundColor: 'rgba(123,47,247,0.06)',
+    alignItems: 'center', justifyContent: 'center', gap: 4,
+  },
+  addPageText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   previewHint: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center', marginBottom: 20 },
   errorBanner: {
     flexDirection: 'row', alignItems: 'flex-start', gap: 8,

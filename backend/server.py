@@ -778,6 +778,74 @@ async def get_letter(letter_id: str, current_user=Depends(get_current_user)):
     )
 
 
+@api_router.patch("/letters/{letter_id}")
+async def update_letter(letter_id: str, body: Dict[str, Any], current_user=Depends(get_current_user)):
+    """Update a letter's text in-place (manual edit)."""
+    user_id = str(current_user["_id"])
+    new_text = (body.get("letter_text") or "").strip()
+    if not new_text:
+        raise HTTPException(status_code=400, detail="letter_text is required")
+    result = await db.letters.update_one(
+        {"_id": letter_id, "user_id": user_id},
+        {"$set": {"letter_text": new_text, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Letter not found")
+    # Also keep the vault entry in sync if this letter was saved to a folder
+    await db.vault_documents.update_many(
+        {"letter_id": letter_id, "user_id": user_id},
+        {"$set": {"extracted_text": new_text[:15000]}},
+    )
+    return {"success": True}
+
+
+@api_router.post("/letters/{letter_id}/regenerate", response_model=LetterResponse)
+async def regenerate_letter(letter_id: str, body: Dict[str, Any], current_user=Depends(get_current_user)):
+    """Regenerate the same letter using updated form_data + extra_instructions.
+    Costs 1 credit unless user has a paid subscription."""
+    user_id = str(current_user["_id"])
+    letter = await db.letters.find_one({"_id": letter_id, "user_id": user_id})
+    if not letter:
+        raise HTTPException(status_code=404, detail="Letter not found")
+
+    subscription_tier = current_user.get("subscription_tier", "free")
+    letter_credits = current_user.get("letter_credits", 0)
+    if subscription_tier == "free" and letter_credits <= 0:
+        raise HTTPException(status_code=402, detail="No letter credits remaining")
+
+    # Merge old form_data with any tweaks
+    new_form_data = {**letter.get("form_data", {}), **(body.get("form_data") or {})}
+    extra_instructions = (body.get("extra_instructions") or "").strip()
+
+    # Reuse generate_letter logic
+    fake_req = LetterGenerateRequest(
+        category=letter["category"],
+        form_data={
+            **new_form_data,
+            **({"_extra_instructions": extra_instructions} if extra_instructions else {}),
+        },
+        attached_vault_doc_ids=body.get("attached_vault_doc_ids") or [],
+    )
+    return await generate_letter(fake_req, current_user)
+
+
+# ─── ACCOUNT DELETION (GDPR) ──────────────────────────────────────────────────
+@api_router.delete("/users/me")
+async def delete_my_account(current_user=Depends(get_current_user)):
+    """Permanently delete the user and ALL of their data (GDPR right to erasure)."""
+    user_id = str(current_user["_id"])
+    deletions = {
+        "letters": (await db.letters.delete_many({"user_id": user_id})).deleted_count,
+        "vault_documents": (await db.vault_documents.delete_many({"user_id": user_id})).deleted_count,
+        "vault_folders": (await db.vault_folders.delete_many({"user_id": user_id})).deleted_count,
+        "custody_sessions": (await db.custody_sessions.delete_many({"user_id": user_id})).deleted_count,
+        "custody_messages": (await db.custody_messages.delete_many({"user_id": user_id})).deleted_count,
+    }
+    await db.users.delete_one({"_id": current_user["_id"]})
+    logger.info(f"Deleted user {user_id} and data: {deletions}")
+    return {"success": True, "deleted": deletions}
+
+
 # ─── CUSTODY CHAT ─────────────────────────────────────────────────────────────
 @api_router.post("/custody/chat", response_model=CustodyChatResponse)
 async def custody_chat(req: CustodyChatRequest, current_user=Depends(get_current_user)):
@@ -785,7 +853,10 @@ async def custody_chat(req: CustodyChatRequest, current_user=Depends(get_current
     if subscription_tier not in ("family", "consumer"):
         raise HTTPException(status_code=402, detail="Family Plan required for Custody Copilot")
 
-    session_id = req.session_id or f"custody-{current_user['_id']}-{uuid.uuid4()}"
+    user_id = str(current_user["_id"])
+    is_new_session = not req.session_id
+    session_id = req.session_id or f"custody-{user_id}-{uuid.uuid4()}"
+    now_iso = datetime.now(timezone.utc).isoformat()
 
     try:
         chat = LlmChat(
@@ -796,11 +867,76 @@ async def custody_chat(req: CustodyChatRequest, current_user=Depends(get_current
 
         response = await chat.send_message(UserMessage(text=req.message))
 
+        # Persist user msg + assistant reply
+        title = (req.message[:60] + "…") if len(req.message) > 60 else req.message
+        if is_new_session:
+            await db.custody_sessions.insert_one({
+                "_id": session_id,
+                "user_id": user_id,
+                "title": title,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "message_count": 2,
+            })
+        else:
+            await db.custody_sessions.update_one(
+                {"_id": session_id, "user_id": user_id},
+                {"$set": {"updated_at": now_iso}, "$inc": {"message_count": 2}},
+            )
+
+        await db.custody_messages.insert_many([
+            {"_id": str(uuid.uuid4()), "session_id": session_id, "user_id": user_id,
+             "role": "user", "content": req.message, "created_at": now_iso},
+            {"_id": str(uuid.uuid4()), "session_id": session_id, "user_id": user_id,
+             "role": "assistant", "content": response, "created_at": now_iso},
+        ])
+
         return CustodyChatResponse(reply=response, session_id=session_id)
 
     except Exception as e:
         logger.error(f"Custody chat error: {e}")
         raise HTTPException(status_code=500, detail="Chat service unavailable. Please try again.")
+
+
+@api_router.get("/custody/sessions")
+async def list_custody_sessions(current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    sessions = await db.custody_sessions.find({"user_id": user_id}).sort("updated_at", -1).to_list(100)
+    return [
+        {
+            "id": s["_id"],
+            "title": s.get("title", "Untitled"),
+            "created_at": s.get("created_at", ""),
+            "updated_at": s.get("updated_at", ""),
+            "message_count": s.get("message_count", 0),
+        }
+        for s in sessions
+    ]
+
+
+@api_router.get("/custody/sessions/{session_id}/messages")
+async def get_custody_session_messages(session_id: str, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    session = await db.custody_sessions.find_one({"_id": session_id, "user_id": user_id})
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    messages = await db.custody_messages.find(
+        {"session_id": session_id, "user_id": user_id}
+    ).sort("created_at", 1).to_list(500)
+    return [
+        {"id": m["_id"], "role": m["role"], "content": m["content"], "created_at": m["created_at"]}
+        for m in messages
+    ]
+
+
+@api_router.delete("/custody/sessions/{session_id}")
+async def delete_custody_session(session_id: str, current_user=Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    result = await db.custody_sessions.delete_one({"_id": session_id, "user_id": user_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Session not found")
+    await db.custody_messages.delete_many({"session_id": session_id, "user_id": user_id})
+    return {"success": True}
 
 
 # ─── SUBSCRIPTION (MOCK) ──────────────────────────────────────────────────────
