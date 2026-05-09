@@ -1,13 +1,23 @@
 import React, { useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, SafeAreaView, TouchableOpacity, FlatList,
-  Dimensions, Animated,
+  Dimensions, Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../src/constants';
 import H from '../src/utils/haptics';
+
+async function safeSetOnboardingFlag() {
+  try {
+    if (Platform.OS === 'web') {
+      try { window.localStorage.setItem('onboarding_seen', '1'); } catch {}
+      return;
+    }
+    await SecureStore.setItemAsync('onboarding_seen', '1');
+  } catch {}
+}
 
 const { width: SCREEN_W } = Dimensions.get('window');
 
@@ -53,9 +63,7 @@ export default function OnboardingScreen() {
 
   async function finish() {
     H.success();
-    try {
-      await SecureStore.setItemAsync('onboarding_seen', '1');
-    } catch {}
+    await safeSetOnboardingFlag();
     router.replace('/(auth)/login');
   }
 

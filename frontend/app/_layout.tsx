@@ -2,32 +2,53 @@ import { useEffect, useState } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Platform } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
 
 const queryClient = new QueryClient();
 
+// Synchronous initial value: on web read localStorage right away (no Promise needed).
+function getInitialOnboardingFlag(): boolean | null {
+  if (Platform.OS === 'web') {
+    try {
+      const v = typeof window !== 'undefined' ? window.localStorage.getItem('onboarding_seen') : null;
+      return v === '1';
+    } catch {
+      return true; // assume seen on any error so we don't get stuck
+    }
+  }
+  return null; // unknown — will be checked async on native
+}
+
 function RootLayoutNav() {
   const { isAuthenticated, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
-  const [onboardingChecked, setOnboardingChecked] = useState(false);
-  const [hasSeenOnboarding, setHasSeenOnboarding] = useState(true);
+  const initialFlag = getInitialOnboardingFlag();
+  const [hasSeenOnboarding, setHasSeenOnboarding] = useState<boolean>(initialFlag ?? true);
+  const [onboardingChecked, setOnboardingChecked] = useState<boolean>(initialFlag !== null);
 
-  // Check onboarding flag on mount
+  // On native, check SecureStore async (web is already resolved synchronously).
   useEffect(() => {
+    if (onboardingChecked) return;
+    let cancelled = false;
     (async () => {
       try {
-        const v = await SecureStore.getItemAsync('onboarding_seen');
+        const v = await Promise.race([
+          SecureStore.getItemAsync('onboarding_seen'),
+          new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        if (cancelled) return;
         setHasSeenOnboarding(v === '1');
       } catch {
-        setHasSeenOnboarding(true);
+        if (!cancelled) setHasSeenOnboarding(true);
       } finally {
-        setOnboardingChecked(true);
+        if (!cancelled) setOnboardingChecked(true);
       }
     })();
-  }, []);
+    return () => { cancelled = true; };
+  }, [onboardingChecked]);
 
   useEffect(() => {
     if (isLoading || !onboardingChecked) return;
