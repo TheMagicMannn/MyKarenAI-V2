@@ -92,7 +92,7 @@ export default function InterviewScreen() {
   // Vault docs query — only fetch when picker opened (or on mount for badge counts)
   const { data: vaultDocs, isLoading: vaultLoading } = useQuery({
     queryKey: ['vault'],
-    queryFn: api.getVaultDocuments,
+    queryFn: () => api.getVaultDocuments(),
     staleTime: 60_000,
   });
 
