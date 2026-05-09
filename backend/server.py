@@ -1231,6 +1231,7 @@ async def stripe_webhook(payload: Dict[str, Any]):
 
 # ─── FILE TEXT EXTRACTION HELPERS ────────────────────────────────────────────
 def extract_text_from_pdf(data: bytes) -> str:
+    """Extract text from PDF. Returns empty string if the PDF is scanned/image-based."""
     try:
         import PyPDF2
         reader = PyPDF2.PdfReader(io.BytesIO(data))
@@ -1239,11 +1240,60 @@ def extract_text_from_pdf(data: bytes) -> str:
             if i >= 50:  # Max 50 pages
                 break
             t = page.extract_text()
-            if t:
+            if t and t.strip():
                 pages.append(t)
-        return "\n\n".join(pages)[:15000]
+        text = "\n\n".join(pages)[:15000]
+        # Check if we got meaningful text (not just whitespace or minimal content)
+        if len(text.strip()) < 50:
+            logger.info("PDF appears to be scanned/image-based (minimal text extracted)")
+            return ""
+        return text
     except Exception as e:
         logger.warning(f"PDF extraction error: {e}")
+        return ""
+
+
+async def extract_text_from_pdf_with_vision(data: bytes, user_id: str) -> str:
+    """Use GPT-4o Vision to OCR a scanned PDF (first few pages)."""
+    try:
+        import fitz  # PyMuPDF for PDF to image conversion
+    except ImportError:
+        logger.warning("PyMuPDF not installed, cannot OCR scanned PDF")
+        return ""
+    
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+        all_text = []
+        max_pages = min(5, len(doc))  # OCR first 5 pages max
+        
+        for page_num in range(max_pages):
+            page = doc[page_num]
+            # Render page to image (150 DPI for balance of quality and size)
+            pix = page.get_pixmap(dpi=150)
+            img_bytes = pix.tobytes("png")
+            img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+            
+            # Use GPT-4o to extract text from the page image
+            session_id = f"pdf-ocr-{user_id}-{uuid.uuid4()}"
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=session_id,
+                system_message="You are a document OCR assistant. Extract ALL text from this document page exactly as it appears. Preserve formatting, headers, and structure. Return only the extracted text, nothing else.",
+            ).with_model("openai", "gpt-4o")
+            
+            response = await chat.send_message(
+                UserMessage(
+                    text="Extract all text from this document page:",
+                    file_contents=[ImageContent(image_base64=img_b64)],
+                )
+            )
+            if response and response.strip():
+                all_text.append(f"[Page {page_num + 1}]\n{response.strip()}")
+        
+        doc.close()
+        return "\n\n".join(all_text)[:15000]
+    except Exception as e:
+        logger.warning(f"PDF Vision OCR error: {e}")
         return ""
 
 
@@ -1430,8 +1480,17 @@ async def vault_analyze(req: VaultAnalyzeRequest, current_user=Depends(get_curre
         else:
             # File-based extraction
             data = base64.b64decode(req.file_base64)
+            text = ""
+            
             if req.file_type == "pdf":
+                # First try regular text extraction
                 text = extract_text_from_pdf(data)
+                
+                # If that returns empty (scanned PDF), try Vision OCR
+                if not text.strip():
+                    logger.info("PDF text extraction empty, attempting Vision OCR...")
+                    text = await extract_text_from_pdf_with_vision(data, user_id)
+                    
             elif req.file_type == "docx":
                 text = extract_text_from_docx(data)
             elif req.file_type == "xlsx":
